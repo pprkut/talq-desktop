@@ -21,6 +21,9 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <shobjidl.h>
+#elif defined(Q_OS_LINUX)
+#include "core/AudioPlayer.h"
+#include "platform/linux/SoundPlayer.h"
 #endif
 
 NotificationManager::NotificationManager(QObject *parent)
@@ -50,6 +53,7 @@ NotificationManager::NotificationManager(QObject *parent)
     // setNotificationsEnabled (its only writer), so startup writes nothing to the key. It must be
     // read before setupTrayIcon(): the tray action takes its checked state from the member.
     m_notificationsEnabled = talq::loadNotificationsEnabled(s);
+    m_notifStyle = s.value(QStringLiteral("Notifications/style"), m_notifStyle).toString();
     // Muted chats are NOT counted unless the user said so. Read straight into the member
     // (startup writes nothing); the setter is the only writer of the key.
     s.beginGroup(QStringLiteral("Notifications"));
@@ -235,6 +239,8 @@ void NotificationManager::playTone(const QString &id)
         // Play from memory — bypasses Windows DND/Focus Assist
         PlaySoundA(it.value().constData(), NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
+#elif defined(Q_OS_LINUX)
+    talq::sound::play(m_toneCache.value(id));
 #else
     Q_UNUSED(id);
 #endif
@@ -245,6 +251,17 @@ void NotificationManager::playSystemSound()
 #ifdef Q_OS_WIN
     // Uses Windows system notification sound — respects DND/Focus Assist
     PlaySoundW(L"SystemNotification", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+#elif defined(Q_OS_LINUX)
+    // The sound theme's files are Ogg, which the audio player plays and SoundPlayer does not.
+    const QString file = talq::sound::systemMessageSound();
+    if (file.isEmpty()) {
+        playTone(QStringLiteral("chime"));
+        return;
+    }
+    if (!m_systemSound)
+        m_systemSound = new AudioPlayer(this);
+    m_systemSound->stop();
+    m_systemSound->play(0, file);
 #endif
 }
 
@@ -372,6 +389,9 @@ void NotificationManager::updateUnreadCount(int count)
 
 #ifdef Q_OS_WIN
     updateTaskbarOverlay(count);
+#elif defined(Q_OS_LINUX)
+    // The number on the dock's icon (KDE, Ubuntu's dock and others). A desktop without it ignores this.
+    qApp->setBadgeNumber(count);
 #endif
 
     refreshTrayIcon();

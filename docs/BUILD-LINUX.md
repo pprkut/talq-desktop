@@ -15,7 +15,7 @@ sudo apt install $(sed 's/#.*//' scripts/linux/build-deps-ubuntu.txt)
 ```
 
 Elsewhere, install the development packages of the same projects: Qt 6 (base, its private headers,
-websockets, multimedia, svg), GStreamer (core, base and bad plugins), md4c, OpenSSL and, optionally,
+websockets, multimedia, svg, D-Bus), libsecret, GStreamer (core, base and bad plugins), md4c, OpenSSL and, optionally,
 ONNX Runtime for the background blur.
 
 ## Build
@@ -30,3 +30,29 @@ cmake --build build --target talq
 
 GStreamer and ONNX Runtime are found with pkg-config; `GSTREAMER_ROOT` is for the Windows build only.
 `-DTALQ_BG_ORT=OFF` leaves ONNX Runtime out even when it is installed.
+
+## Install
+
+```bash
+sudo cmake --install build --prefix /usr/local
+```
+
+This adds the menu entry and the icon as well. Desktops find a window's icon, and the name shown with its
+notifications, through that entry.
+
+## What works
+
+Chat works. Calls do not yet: the call buttons are off, and TalQ says so when somebody calls you.
+
+Some things depend on the desktop:
+
+- **Passwords** are kept in the desktop's password store through the Secret Service (GNOME Keyring,
+  KWallet, KeePassXC). Without one TalQ never writes the password to a file; you sign in again after a
+  restart.
+- **Notifications**: on Wayland an application cannot place its own pop-ups on the screen, so TalQ
+  always uses the desktop's notifications there. On X11 you can choose in Settings.
+- **Away after a while**: works on X11 and on GNOME and Cinnamon. Other Wayland desktops do not tell
+  applications how long you have been away, so there TalQ goes by the screen lock.
+- **Updates** come from wherever you installed TalQ; it does not look for them itself.
+
+The settings are in `~/.config/TalQ`, the message cache and the log in `~/.local/share/TalQ`.

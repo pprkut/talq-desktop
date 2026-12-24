@@ -419,7 +419,9 @@ void HeaderPainter::paintEvent(QPaintEvent *)
     // anyone can start/join a group call — so show the buttons there too. This
     // is the group-call entry point (the buttons start a group call via the MCU
     // on the same conversation token). Exclude changelog (4) / note-to-self (6).
-    const bool isGroupRoom = (m_conversationType == 2 || m_conversationType == 3);
+    // "Always" but for a TalQ that cannot make calls at all: then there is a reason (callsUnavailableReason).
+    const bool isGroupRoom = (m_conversationType == 2 || m_conversationType == 3)
+                             && m_callsUnavailableReason.isEmpty();
     const bool callable = (m_conversationType == 1 && m_callsAvailable) || isGroupRoom;
     if (callable && m_callState == 0) {
         // Video call button

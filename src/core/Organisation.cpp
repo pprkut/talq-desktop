@@ -27,6 +27,8 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <wincred.h>
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/SecretStore.h"
 #endif
 
 using namespace talq::org;
@@ -47,6 +49,21 @@ std::wstring credTarget()
     return std::wstring(talq::profile::credentialPrefix()) + L"Organisation";
 }
 
+#ifdef Q_OS_LINUX
+QString secretItem() { return QString::fromStdWString(credTarget()); }
+#endif
+
+// fileId + aesKey, as saveKeys() stored them.
+std::optional<DerivedKeys> keysFromBlob(const QByteArray &b)
+{
+    if (b.size() != 48)
+        return std::nullopt;
+    DerivedKeys k;
+    k.fileId = b.left(16);
+    k.aesKey = b.mid(16, 32);
+    return k;
+}
+
 bool saveKeys(const DerivedKeys &k)
 {
 #ifdef Q_OS_WIN
@@ -59,6 +76,11 @@ bool saveKeys(const DerivedKeys &k)
     c.CredentialBlob = reinterpret_cast<LPBYTE>(blob.data());
     c.Persist = CRED_PERSIST_LOCAL_MACHINE;
     const bool ok = CredWriteW(&c, 0);
+    blob.fill('\0');
+    return ok;
+#elif defined(Q_OS_LINUX)
+    QByteArray blob = k.fileId + k.aesKey;
+    const bool ok = talq::secrets::save(secretItem(), blob);
     blob.fill('\0');
     return ok;
 #else
@@ -74,16 +96,17 @@ std::optional<DerivedKeys> loadKeys()
     const std::wstring t = credTarget();
     if (!CredReadW(t.c_str(), CRED_TYPE_GENERIC, 0, &c))
         return std::nullopt;
-    std::optional<DerivedKeys> out;
-    if (c->CredentialBlobSize == 48) {
-        QByteArray b(reinterpret_cast<const char *>(c->CredentialBlob), 48);
-        DerivedKeys k;
-        k.fileId = b.left(16);
-        k.aesKey = b.mid(16, 32);
-        b.fill('\0');
-        out = k;
-    }
+    QByteArray b(reinterpret_cast<const char *>(c->CredentialBlob), int(c->CredentialBlobSize));
+    const std::optional<DerivedKeys> out = keysFromBlob(b);
+    b.fill('\0');
     CredFree(c);
+    return out;
+#elif defined(Q_OS_LINUX)
+    std::optional<QByteArray> b = talq::secrets::load(secretItem());
+    if (!b)
+        return std::nullopt;
+    const std::optional<DerivedKeys> out = keysFromBlob(*b);
+    b->fill('\0');
     return out;
 #else
     return std::nullopt;
@@ -95,6 +118,8 @@ void deleteKeys()
 #ifdef Q_OS_WIN
     const std::wstring t = credTarget();
     CredDeleteW(t.c_str(), CRED_TYPE_GENERIC, 0);
+#elif defined(Q_OS_LINUX)
+    talq::secrets::remove(secretItem());
 #endif
 }
 
@@ -527,7 +552,7 @@ bool Organisation::store(const Held &held)
         return false;
     }
     if (!saveKeys(held.keys)) {
-        qWarning() << "Organisation: cannot store the keys in Credential Manager";
+        qWarning() << "Organisation: cannot store the keys in the system's password store";
         return false;
     }
     if (!writeFileAtomic(d + QStringLiteral("/envelope.json"), held.brand.envelope)) {

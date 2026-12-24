@@ -111,7 +111,16 @@ QString collectSystemDiagnostics()
     s << "[System]\n";
     s << "OS:          " << QSysInfo::prettyProductName() << "\n";
     s << "Kernel:      " << QSysInfo::kernelType() << " " << QSysInfo::kernelVersion()
-      << "   (the last number is the Windows build)\n";
+#ifdef Q_OS_WIN
+      << "   (the last number is the Windows build)"
+#endif
+      << "\n";
+#ifndef Q_OS_WIN
+    // What decides how windows, pop-ups and screen sharing work here.
+    s << "Desktop:     " << qEnvironmentVariable("XDG_CURRENT_DESKTOP", QStringLiteral("(unknown)"))
+      << ", session " << qEnvironmentVariable("XDG_SESSION_TYPE", QStringLiteral("(unknown)"))
+      << ", Qt platform " << QGuiApplication::platformName() << "\n";
+#endif
     s << "Arch:        " << QSysInfo::currentCpuArchitecture() << "\n";
     s << "\n";
 

@@ -387,6 +387,8 @@ signals:
     // reply to the caller (their busy signal — Talk has no native one).
     void busyIncomingCall(const QString &callerName, const QString &token);
     void busyAutoReply(const QString &token, const QString &text);
+    // An incoming call while calls are off (callsAvailable). Once per call, not per detection.
+    void callCannotBeTaken(const QString &callerName, const QString &token);
     // #80 -- the peer we were ringing is on another call (their TalQ told us via
     // the busy marker). App layer shows a "<peer> is on another call" popup.
     void peerBusy(const QString &peerName);
@@ -1005,6 +1007,8 @@ private:
     QString m_statusDetail;
     bool m_callsAvailable = true;
     QString m_callsUnavailableReason;
+    QString m_cannotTakeToken;          // the last room callCannotBeTaken was said for, and when
+    QElapsedTimer m_sinceCannotTake;
     QString m_gpuAccelStatus;
     // Encode-capability class (drives the camera/screen caps) — from HW-encoder
     // presence + GPU model name + the user override, NOT the decode tier above.

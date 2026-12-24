@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TalQ
+GenericName=Chat and calls
+Comment=Client for Nextcloud Talk
+Exec=talq
+Icon=io.github.kalinbogatzevski.talq
+Terminal=false
+Categories=Network;InstantMessaging;Chat;VideoConference;Qt;
+Keywords=Nextcloud;Talk;chat;call;meeting;
+StartupWMClass=talq
+SingleMainWindow=true

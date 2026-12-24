@@ -155,6 +155,8 @@
 #include <windows.h>
 #include <wtsapi32.h>
 #include <dwmapi.h>
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/DesktopSession.h"
 #endif
 
 #include <optional>
@@ -694,6 +696,9 @@ MainWindow::MainWindow(
     // tray is dropped and never reappears on restore — which is why the badge
     // never showed on the taskbar button despite the tray badge working.
     m_taskbarButtonCreatedMsg = RegisterWindowMessageW(L"TaskbarButtonCreated");
+#elif defined(Q_OS_LINUX)
+    connect(&talq::DesktopSession::instance(), &talq::DesktopSession::lockedChanged,
+            m_userStatus, &UserStatusManager::setSessionLocked);
 #endif
 
     // ── Keyboard shortcuts ──
@@ -5097,6 +5102,13 @@ void MainWindow::refreshHome()
         if (GstPlugin *plugin = gst_registry_find_plugin(gst_registry_get(), name)) gst_object_unref(plugin);
         else missing << QString::fromLatin1(name);
     }
+#ifndef Q_OS_WIN
+    // The pieces come from the system's packages here, and CallManager has looked for all of them.
+    const QString noCalls = m_callManager ? m_callManager->callsUnavailableReason() : QString();
+    missing.clear();
+#else
+    const QString noCalls;
+#endif
     const bool callsOn = m_signaling && m_signaling->isConnected();
     // Something that has only just gone is connecting, not in trouble: at the start, after signing in, in a short gap.
     const auto downFor = [this](QElapsedTimer &since, bool up) {
@@ -5117,6 +5129,13 @@ void MainWindow::refreshHome()
                             : tr("Calls cannot start right now. TalQ is connecting");
     calls.state = !missing.isEmpty() || callsGone ? State::Trouble : callsOn ? State::Well : State::Connecting;
     calls.help = tr("If this lasts, restart TalQ, or tell whoever looks after your server.");
+    if (!noCalls.isEmpty()) {
+        // Not a fault that passes: this TalQ cannot make calls, and says why.
+        calls.word = tr("Off");
+        calls.meaning = noCalls;
+        calls.state = State::Off;
+        calls.help.clear();
+    }
     if (m_callManager && callsOn) {
         if (const QString host = m_callManager->selectedSignalingLabel(); !host.isEmpty())
             calls.facts.append({ tr("Connected through"), host });

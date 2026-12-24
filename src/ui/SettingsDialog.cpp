@@ -27,6 +27,9 @@
 #include <QPainter>
 
 #include "core/Version.h"
+#ifdef Q_OS_LINUX
+#include "platform/linux/DesktopNotifier.h"
+#endif
 
 #include <QApplication>
 #include <QGuiApplication>
@@ -1458,7 +1461,11 @@ void SettingsDialog::buildNotifications()
 
     m_styleCombo = new Combo;
     m_styleCombo->addItem(tr("TalQ's own pop-ups"), QStringLiteral("popup"));
+#ifdef Q_OS_WIN
     m_styleCombo->addItem(tr("Windows notifications"), QStringLiteral("windows"));
+#else
+    m_styleCombo->addItem(tr("The desktop's notifications"), QStringLiteral("windows"));   // the id is the stored one
+#endif
     connect(m_styleCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
         const QString style = m_styleCombo->currentData().toString();
         m_notifications->setNotifStyle(style);
@@ -1466,6 +1473,13 @@ void SettingsDialog::buildNotifications()
         m_settings.setValue("style", style);
         m_settings.endGroup();
     });
+#ifdef Q_OS_LINUX
+    // Under Wayland only the desktop's can stand in their corner (DesktopNotifier.h): nothing to pick.
+    if (DesktopNotifier::isOnlyChoice()) {
+        m_styleCombo->setParent(this);
+        m_styleCombo->hide();
+    } else
+#endif
     notif->add(tr("Look of the pop-ups"), QString(), m_styleCombo, tr("style toast"));
     notif->add(tr("Count muted chats and topics"),
                tr("Adds their unread messages to every number. Off, a muted chat shows none and a muted topic a grey one."),
@@ -1669,7 +1683,11 @@ void SettingsDialog::buildStartClose()
         m_settings.setValue("autoStart", checked);
         m_settings.endGroup();
     });
+#ifdef Q_OS_WIN
     start->add(tr("Start with Windows"), QString(), m_autoStart, tr("autostart startup boot"));
+#else
+    start->add(tr("Start when I log in"), QString(), m_autoStart, tr("autostart startup boot"));
+#endif
 
     m_startMinimized = new Switch;
     connect(m_startMinimized, &QCheckBox::toggled, this, [this](bool checked) {
@@ -1980,6 +1998,18 @@ void SettingsDialog::buildHelp()
 void SettingsDialog::buildUpdates()
 {
     Section *updates = page(Page::Updates);
+
+    if (!TalQUpdates::kEnabled) {
+        Row *version = updates->add(QStringLiteral("TalQ %1 \u201C%2\u201D").arg(QString::fromLatin1(talq::appVersion()),
+                                                                           QString::fromLatin1(talq::codename())),
+                                    tr("New versions come from where you installed TalQ. Build %1.")
+                                        .arg(QString::fromLatin1(talq::buildStamp())),
+                                    nullptr, tr("version codename"));
+        const QString story = codenameBlurb(QString::fromLatin1(talq::codename()));
+        if (!story.isEmpty())
+            version->details(tr("About the name"), story);
+        return;
+    }
 
     // Check and install now, instead of waiting for the next look. It does not wait for you to be
     // idle, but never restarts during a call (MainWindow sees to that). The button is its own status

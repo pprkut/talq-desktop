@@ -8,6 +8,8 @@
 #include <thread>
 #ifdef Q_OS_WIN
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 // TalQ logging macros. Gated by a runtime flag:
@@ -63,6 +65,8 @@ namespace TalqLog {
 #ifdef Q_OS_WIN
         const int fd = _fileno(stderr);
         if (fd >= 0) _commit(fd);
+#else
+        ::fsync(STDERR_FILENO);
 #endif
     }
 

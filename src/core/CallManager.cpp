@@ -46,6 +46,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/SoundPlayer.h"
 #endif
 
 // NC Talk call flags (bitmask)
@@ -145,6 +147,22 @@ static QByteArray generateIncomingRingtone()
     return buildWavHeader(pcm.size(), sampleRate) + pcm;
 }
 
+namespace {
+// Plays a WAV held in memory, replacing whatever this played before. On Windows the bytes are read
+// while they play, so the caller keeps them alive.
+void playWav(const QByteArray &wav, bool loop)
+{
+#ifdef Q_OS_WIN
+    PlaySoundA(wav.constData(), nullptr, SND_MEMORY | SND_ASYNC | (loop ? SND_LOOP : 0));
+#elif defined(Q_OS_LINUX)
+    talq::sound::play(wav, loop);
+#else
+    Q_UNUSED(wav);
+    Q_UNUSED(loop);
+#endif
+}
+} // namespace
+
 QVector<QPair<QString, QString>> CallManager::ringtones()
 {
     // id -> label. "default" = the synthesized TalQ ring; classic/bright/
@@ -164,7 +182,6 @@ QVector<QPair<QString, QString>> CallManager::ringtones()
 }
 
 void CallManager::startRingtone() {
-#ifdef Q_OS_WIN
     static QByteArray outgoing = generateOutgoingTone();
     static QByteArray incoming = generateIncomingRingtone();
     if (m_state == Incoming) {
@@ -197,13 +214,12 @@ void CallManager::startRingtone() {
             if (f.open(QIODevice::ReadOnly)) {
                 // Keep the buffer alive: SND_ASYNC reads from it after we return.
                 m_ringtoneData = f.readAll();
-                PlaySoundA(m_ringtoneData.constData(), nullptr,
-                           SND_MEMORY | SND_ASYNC | SND_LOOP);
+                playWav(m_ringtoneData, /*loop*/true);
                 return;
             }
             // fall through to the synthesized ring if the file is missing
         }
-        PlaySoundA(incoming.constData(), nullptr, SND_MEMORY | SND_ASYNC | SND_LOOP);
+        playWav(incoming, /*loop*/true);
         return;
     }
     // Outgoing (calling…) tone is user-selectable too (Calls/outgoingRingtone) —
@@ -218,27 +234,24 @@ void CallManager::startRingtone() {
         so.endGroup();
         if (oid == "none") return;
         if (oid == "default") {
-            PlaySoundA(incoming.constData(), nullptr, SND_MEMORY | SND_ASYNC | SND_LOOP);
+            playWav(incoming, /*loop*/true);
             return;
         }
         if (oid != "ringback") {
             QFile f(QStringLiteral(":/sounds/ring_%1.wav").arg(oid));
             if (f.open(QIODevice::ReadOnly)) {
                 m_ringtoneData = f.readAll();
-                PlaySoundA(m_ringtoneData.constData(), nullptr,
-                           SND_MEMORY | SND_ASYNC | SND_LOOP);
+                playWav(m_ringtoneData, /*loop*/true);
                 return;
             }
             // fall through to the ringback if the bundled file is missing
         }
     }
-    PlaySoundA(outgoing.constData(), nullptr, SND_MEMORY | SND_ASYNC | SND_LOOP);
-#endif
+    playWav(outgoing, /*loop*/true);
 }
 
 void CallManager::auditionRingtone(const QString &id)
 {
-#ifdef Q_OS_WIN
     // Static one-shot preview (no SND_LOOP). The buffer is function-static so
     // it stays alive for the async playback; UI-thread-only, so overwriting
     // it on the next audition is safe.
@@ -253,20 +266,18 @@ void CallManager::auditionRingtone(const QString &id)
         if (!f.open(QIODevice::ReadOnly)) return;
         buf = f.readAll();
     }
-    PlaySoundA(buf.constData(), nullptr, SND_MEMORY | SND_ASYNC);
-#else
-    Q_UNUSED(id);
-#endif
+    playWav(buf, /*loop*/false);
 }
 void CallManager::stopRingtone() {
 #ifdef Q_OS_WIN
     PlaySoundA(nullptr, nullptr, 0);
+#elif defined(Q_OS_LINUX)
+    talq::sound::stop();
 #endif
 }
 
 void CallManager::playBusyTone()
 {
-#ifdef Q_OS_WIN
     // #80 -- one-shot busy tone (no loop). Static buffer stays alive for the
     // async playback; UI-thread-only. PlaySoundA is single-channel so this
     // naturally replaces any outgoing ringback that was playing.
@@ -274,8 +285,7 @@ void CallManager::playBusyTone()
     QFile f(QStringLiteral(":/sounds/busy_soft.wav"));
     if (!f.open(QIODevice::ReadOnly)) return;
     buf = f.readAll();
-    PlaySoundA(buf.constData(), nullptr, SND_MEMORY | SND_ASYNC);
-#endif
+    playWav(buf, /*loop*/false);
 }
 
 void CallManager::onPeerBusy(const QString &peerName)
@@ -1704,6 +1714,11 @@ CallManager::CallManager(ApiClient *api, SignalingClient *signaling, MediaDevice
 
 void CallManager::checkGStreamerPlugins()
 {
+#ifndef Q_OS_WIN
+    m_callsAvailable = false;
+    m_callsUnavailableReason = QStringLiteral("TalQ for Linux cannot make calls yet.");
+    qInfo().noquote() << "CallManager:" << m_callsUnavailableReason;
+#else
     static const char *requiredPlugins[] = {
         "coreelements", "audioconvert", "audioresample", "opus",
         "rtp", "rtpmanager", "srtp", "dtls", "nice", "webrtc",
@@ -1728,6 +1743,7 @@ void CallManager::checkGStreamerPlugins()
     } else {
         qDebug() << "CallManager: all required GStreamer plugins found";
     }
+#endif
 
     // Detect GPU hardware acceleration
     GstElementFactory *nvvp8 = gst_element_factory_find("nvvp8dec");
@@ -2369,6 +2385,10 @@ void CallManager::setState(CallState newState)
 void CallManager::startCall(const QString &token, bool withVideo, bool startMuted)
 {
     if (m_state != Idle) return;
+    if (!m_callsAvailable) {
+        emit callFailed(tr("Calls are not available"), m_callsUnavailableReason);
+        return;
+    }
     TLOG_CALL("startCall token=" << token << "withVideo=" << withVideo
               << "sigRoom=" << m_signaling->currentRoom()
               << "sigSession=" << m_signaling->sessionId().left(20));
@@ -3961,6 +3981,17 @@ void CallManager::ringIncomingCall(const QString &callerName, const QString &tok
     // caller simply is not answered; their side times out as for any ring-out.
     if (m_doNotDisturb) {
         qInfo() << "CallManager: incoming call from" << callerName << "ignored -- status is Do Not Disturb";
+        return;
+    }
+    if (!m_callsAvailable) {
+        // Ringing for a call that cannot be answered helps nobody. Every poll finds the call again
+        // while it rings, for up to a minute.
+        if (m_cannotTakeToken != token || !m_sinceCannotTake.isValid() || m_sinceCannotTake.elapsed() > 90 * 1000) {
+            qInfo() << "CallManager: incoming call not rung -- calls are off";
+            emit callCannotBeTaken(callerName, token);
+        }
+        m_cannotTakeToken = token;
+        m_sinceCannotTake.start();
         return;
     }
     qDebug() << "CallManager: incoming call detected:" << callerName << "token=" << token;

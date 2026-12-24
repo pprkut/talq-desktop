@@ -294,6 +294,9 @@ void CallDialog::buildUi()
     connect(blurBtn, &QPushButton::clicked, this, []() {
         QDesktopServices::openUrl(QUrl("ms-settings:camera"));
     });
+#ifndef Q_OS_WIN
+    blurBtn->hide();   // Studio Effects are Windows' own
+#endif
     activeLayout->addStretch();
 
     layout->addWidget(m_activeRow);
