@@ -3,7 +3,11 @@
 #include <QSettings>
 #include <QDebug>
 
+#ifdef Q_OS_WIN
 static const char *kAutoRunKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/Autostart.h"
+#endif
 
 AppSettings::AppSettings(QObject *parent)
     : QObject(parent)
@@ -12,12 +16,19 @@ AppSettings::AppSettings(QObject *parent)
 
 bool AppSettings::isAutoStart() const
 {
+#ifdef Q_OS_WIN
     QSettings reg(kAutoRunKey, QSettings::NativeFormat);
     return reg.contains(QCoreApplication::applicationName());
+#elif defined(Q_OS_LINUX)
+    return talq::autostart::isEnabled();
+#else
+    return false;
+#endif
 }
 
 void AppSettings::setAutoStart(bool enabled)
 {
+#ifdef Q_OS_WIN
     QSettings reg(kAutoRunKey, QSettings::NativeFormat);
     QString appName = QCoreApplication::applicationName();
 
@@ -29,6 +40,12 @@ void AppSettings::setAutoStart(bool enabled)
         reg.remove(appName);
         qDebug() << "AppSettings: auto-start disabled";
     }
+#elif defined(Q_OS_LINUX)
+    if (!talq::autostart::setEnabled(enabled))
+        qWarning() << "AppSettings: could not write the auto-start entry";
+#else
+    Q_UNUSED(enabled)
+#endif
 }
 
 void AppSettings::restoreAutoStartChoiceOnce()

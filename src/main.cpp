@@ -47,6 +47,12 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "dbghelp.lib")
 #include "core/CrashDumpFlags.h"
+#elif defined(Q_OS_LINUX)
+#include <QLockFile>
+#include "platform/linux/AppId.h"
+#include "platform/linux/CrashHandler.h"
+#include "platform/linux/DesktopNotifier.h"
+#include "platform/linux/Startup.h"
 #endif
 
 // Crash backstop. A native fault (access violation, etc.) would otherwise
@@ -262,6 +268,7 @@ private:
 #include "core/HangWatch.h"
 #include "core/AppSettings.h"
 #include "core/MediaRegistry.h"
+#include "core/MediaRequirements.h"
 #include "core/EmojiData.h"
 #include "core/TalqLog.h"
 #include "core/ShutdownWatchdog.h"
@@ -391,6 +398,11 @@ int main(int argc, char *argv[])
 #endif
     if (verbose) TalqLog::g_verbose = true;
 
+#ifdef Q_OS_LINUX
+    // The system's GStreamer finds its own plugins and scanner; TalQ's extras are added to them.
+    talq::startup::keepFilesPrivate();
+    talq::startup::addOwnMediaPlugins();
+#else
     // Set GStreamer plugin path relative to the exe (before gst_init)
     {
         std::string exePath(argv[0]);
@@ -410,6 +422,7 @@ int main(int argc, char *argv[])
         qputenv("GST_PLUGIN_SCANNER", QByteArray::fromStdString(scanner));
         talq::useOwnMediaRegistry();
     }
+#endif
 
     // Hidden headless CallManager self-test (core/CallSelfTest.h). Like the probe
     // above it must run BEFORE the single-instance detection, the log archive and
@@ -444,10 +457,20 @@ int main(int argc, char *argv[])
     // but later — after QApplication exists (QLocalSocket needs it) — at the
     // guard below. The lock must outlive the whole run, so it is declared in
     // main()'s scope.
+#ifdef Q_OS_LINUX
+    // A shared memory segment outlives a crash here and is seen by every user of the computer.
+    // A lock file in the user's own runtime folder is neither.
+    QLockFile singleInstance(talq::startup::runtimeFile(talq::profile::singleInstanceLock()));
+    singleInstance.setStaleLockTime(0);   // stale only when its process is gone, never by age
+    const bool isPrimary = singleInstance.tryLock(0);
+    const QString singleInstancePipe = talq::startup::runtimeFile(talq::profile::singleInstancePipe());
+#else
     QSharedMemory singleInstance(talq::profile::singleInstanceLock());
     singleInstance.attach();
     singleInstance.detach();
     const bool isPrimary = singleInstance.create(1);
+    const QString singleInstancePipe = talq::profile::singleInstancePipe();
+#endif
 
     QString logPath;
     {
@@ -465,7 +488,7 @@ int main(int argc, char *argv[])
 #endif
         if (heavyGst || heavyGstQtDebug) {
             qputenv("GST_DEBUG",
-                    "2,mfvideosrc:6,ksvideosrc:6,videoconvert:5,"
+                    "2,mfvideosrc:6,ksvideosrc:6,v4l2src:6,videoconvert:5,"
                     "capsfilter:5,GST_CAPS:5,GST_PADS:4,webrtcsrc:5,webrtcbin:4");
         } else if (verbose) {
             // Detailed (default): info-level GST + app qDebug, lean enough to
@@ -482,8 +505,12 @@ int main(int argc, char *argv[])
         // app. A diagnosis aid for one machine; unset, behaviour is exactly as before.
         if (qEnvironmentVariableIsSet("TALQ_GST_DEBUG"))
             qputenv("GST_DEBUG", qgetenv("TALQ_GST_DEBUG"));
+#ifdef Q_OS_LINUX
+        logPath = talq::startup::logDir() + "/talq_debug.log";
+#else
         logPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                   + (talq::profile::kSideBySide ? "/TalQ-SideBySide" : "") + "/talq_debug.log";
+#endif
         QDir().mkpath(QFileInfo(logPath).absolutePath());
         // Publish the resolved path so Settings can offer "Save a copy" / "Open
         // log folder" without recomputing it (this runs before the app/org name
@@ -588,6 +615,8 @@ int main(int argc, char *argv[])
                 signal(SIGABRT, talqAbortHandler);
                 std::set_terminate(talqTerminateHandler);
             }
+#elif defined(Q_OS_LINUX)
+            talq::crash::install();
 #endif
             qInfo().noquote() << "[TalQ]"
                               << (verbose ? (debugRequested ? "verbose (heavy GST trace)" : "detailed")
@@ -658,6 +687,11 @@ int main(int argc, char *argv[])
     }
 
     QApplication app(argc, argv);
+#ifdef Q_OS_LINUX
+    // Before the first window: this is how Wayland, docks and the portals tell whose it is.
+    QGuiApplication::setDesktopFileName(QLatin1String(talq::linuxdesktop::kAppId));
+    talq::startup::useSystemFonts();
+#endif
     // Interface zoom (Ctrl+= / Ctrl+-, Settings > Appearance), before any window.
     if (const double z = talq::zoom::stored(); std::fabs(z - 1.0) > 0.01)
         talq::zoom::apply(z);
@@ -678,7 +712,7 @@ int main(int argc, char *argv[])
         // running instance stays hidden and only the tray icon can restore it.
         qWarning() << "TalQ is already running — signaling it to show.";
         QLocalSocket sock;
-        sock.connectToServer(talq::profile::singleInstancePipe());
+        sock.connectToServer(singleInstancePipe);
         if (sock.waitForConnected(800)) {
             sock.write("SHOW");
             sock.flush();
@@ -746,12 +780,16 @@ int main(int argc, char *argv[])
         QDir().mkpath(dir);
         QFile probe(dir + QStringLiteral("/.talq-writeprobe"));
         if (!probe.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+#ifdef Q_OS_WIN
+            const QString why = QObject::tr("This usually means your Windows profile is on a network share "
+                                            "that's currently unreachable, or group policy is blocking the app. "
+                                            "Contact your IT admin if this keeps happening.");
+#else
+            const QString why = QObject::tr("The disk may be full, or the folder may belong to another user.");
+#endif
             QMessageBox::warning(nullptr, QObject::tr("TalQ — storage warning"),
                 QObject::tr("TalQ couldn't write to its data folder:\n\n%1\n\n"
-                            "Message cache and local state won't persist across restarts. "
-                            "This usually means your Windows profile is on a network share "
-                            "that's currently unreachable, or group policy is blocking the app. "
-                            "Contact your IT admin if this keeps happening.").arg(dir));
+                            "Message cache and local state won't persist across restarts. ").arg(dir) + why);
         } else {
             probe.close();
             probe.remove();
@@ -801,6 +839,7 @@ int main(int argc, char *argv[])
         splashKeep = &splash;
         app.processEvents();   // paint the splash before we block the GUI thread
 
+#ifdef Q_OS_WIN
         // ── Warm Qt's DirectWrite font-fallback DB (GUI thread, behind splash) ──
         // The FIRST text-shaping that needs a fallback glyph (a glyph the app
         // font lacks) makes Qt enumerate + load installed font families via
@@ -852,6 +891,7 @@ int main(int argc, char *argv[])
                 }
             }
         }
+#endif
 
         // NOTE: the splash is intentionally NOT closed on a timer here — it is
         // dismissed via splashKeep->finish(&window) once the warm-up phase and
@@ -918,48 +958,18 @@ int main(int argc, char *argv[])
     // how 0.29.5 killed the called party: `decodebin3` was not deployed).
     // So a missing media plugin must be caught HERE, before any call is
     // possible, and TalQ must refuse to run with a clear message rather
-    // than appear to work and then vanish mid-call.
+    // than appear to work and then vanish mid-call. (Windows; elsewhere see below.)
+    // The list is in core/MediaRequirements.cpp.
     {
-        auto have = [](const char *f) {
-            GstElementFactory *e = gst_element_factory_find(f);
-            if (e) { gst_object_unref(e); return true; }
-            return false;
-        };
-        // Every one of these must exist (one representative element per
-        // plugin TalQ's publish/subscribe/audio pipelines depend on).
-        const char *required[] = {
-            "tee","queue","capsfilter","valve","fakesink","funnel",   // coreelements
-            "appsrc","appsink",                                       // app
-            "decodebin3","uridecodebin3",                             // playback (THE 0.29.5 killer)
-            "webrtcbin",                                              // webrtc (publish)
-            "webrtcsrc",                                              // rswebrtc (subscribe)
-            "rtpbin","rtpjitterbuffer",                               // rtpmanager
-            "rtph264pay","rtph264depay","rtpopuspay","rtpopusdepay",  // rtp
-            "dtlssrtpenc","dtlssrtpdec",                              // dtls
-            "nicesrc","nicesink",                                     // nice
-            "srtpenc","srtpdec",                                      // srtp
-            "opusenc","opusdec","opusparse",                          // opus + audioparsers
-            "audioconvert","audioresample","videoconvert","videorate", // conv/resample/CFR
-            "h264parse","jpegdec","level","webrtcdsp",                // parsers/jpeg/meter/aec
-        };
-        // Hardware-optional capabilities: at least one provider must exist.
-        struct Group { const char *label; QStringList alts; };
-        const Group groups[] = {
-            { "camera capture",       {"mfvideosrc","ksvideosrc"} },
-            { "microphone capture",   {"wasapi2src","wasapisrc"} },
-            { "speaker output",       {"wasapi2sink","wasapisink","autoaudiosink"} },
-            { "H.264 encoder",        {"nvh264enc","qsvh264enc","mfh264enc","x264enc","openh264enc"} },
-            { "H.264 decoder",        {"avdec_h264","nvh264dec","qsvh264dec","d3d11h264dec","openh264dec"} },
-            { "VP8/VP9 decoder",      {"vp8dec","vp9dec"} },
-        };
-        QStringList missing;
-        for (const char *f : required)
-            if (!have(f)) missing << QString::fromLatin1(f);
-        for (const Group &g : groups) {
-            bool any = false;
-            for (const QString &a : g.alts) if (have(a.toLatin1().constData())) { any = true; break; }
-            if (!any) missing << (QString::fromLatin1(g.label) + " (need one of: " + g.alts.join(", ") + ")");
-        }
+        const QStringList missing = talq::missingMediaComponents();
+#ifndef Q_OS_WIN
+        // The plugins are the system's here, some of them in optional packages: chat works without
+        // them, and CallManager keeps calls off (callsUnavailableReason).
+        if (!missing.isEmpty())
+            qWarning().noquote() << "[TalQ] calls are off, media components missing:" << missing.join(", ");
+        else
+            qInfo() << "[TalQ] media components complete";
+#else
         if (!missing.isEmpty()) {
             if (splashKeep) splashKeep->hide();
             const QString body = QStringLiteral(
@@ -971,19 +981,14 @@ int main(int argc, char *argv[])
                 "the person you are calling.)")
                 .arg(missing.join("\n  • "));
             qCritical().noquote() << "[TalQ] DEPENDENCY GATE FAILED — missing:" << missing.join(", ");
-#ifdef Q_OS_WIN
             MessageBoxW(nullptr,
                 reinterpret_cast<const wchar_t*>(body.utf16()),
                 L"TalQ — missing media components",
                 MB_OK | MB_ICONERROR);
-#else
-            QMessageBox::critical(nullptr, "TalQ — missing media components", body);
-#endif
             return 2;
         }
-        qInfo() << "[TalQ] dependency gate passed —"
-                << (int(sizeof(required)/sizeof(required[0])) + int(sizeof(groups)/sizeof(groups[0])))
-                << "media checks OK";
+        qInfo() << "[TalQ] dependency gate passed";
+#endif
     }
 
     // #74 — kick off the background hardware-encoder probe (async, detached).
@@ -1153,9 +1158,9 @@ int main(int argc, char *argv[])
     // surface via openConversation("") which un-hides, restores the prior
     // fullscreen/maximized state, raises, and does the Windows
     // SetForegroundWindow focus-steal bypass.
-    QLocalServer::removeServer(talq::profile::singleInstancePipe());
+    QLocalServer::removeServer(singleInstancePipe);
     QLocalServer ipcServer;
-    if (!ipcServer.listen(talq::profile::singleInstancePipe()))
+    if (!ipcServer.listen(singleInstancePipe))
         qWarning() << "TalQ: single-instance IPC listen failed:"
                    << ipcServer.errorString();
     QObject::connect(&ipcServer, &QLocalServer::newConnection, &window, [&ipcServer, &window]() {
@@ -1171,8 +1176,28 @@ int main(int argc, char *argv[])
     // rapid repeats from the same conversation coalesce, oldest ages out
     // when a 5th arrives.
     NotificationStack notifStack;
-    QObject::connect(&notifications, &NotificationManager::desktopPopupRequested,
-                     &notifStack, &NotificationStack::notify);
+#ifdef Q_OS_LINUX
+    // The desktop's own notifications: always under Wayland, on X11 when the user picked them.
+    DesktopNotifier desktopNotifier;
+    auto showPopup = [&notifStack, &desktopNotifier, &notifications](const QString &title, const QString &message,
+                                                                     const QString &token) {
+        if (desktopNotifier.wanted(notifications.notifStyle()))
+            desktopNotifier.notify(title, message, token);
+        else
+            notifStack.notify(title, message, token);
+    };
+    QObject::connect(&desktopNotifier, &DesktopNotifier::clicked, &notifStack, &NotificationStack::clicked);
+    QObject::connect(&auth, &AuthManager::passwordNotKept, &notifStack, [showPopup]() {
+        showPopup(QObject::tr("Your sign-in will not be kept"),
+                  QObject::tr("No password store (such as GNOME Keyring or KWallet) answers, so you will "
+                              "sign in again next time."), QString());
+    });
+#else
+    auto showPopup = [&notifStack](const QString &title, const QString &message, const QString &token) {
+        notifStack.notify(title, message, token);
+    };
+#endif
+    QObject::connect(&notifications, &NotificationManager::desktopPopupRequested, &notifStack, showPopup);
     QObject::connect(window.incomingCallCard(), &IncomingCallCard::shown, &notifStack, &NotificationStack::setBottomInset);
 
     // Surface CTI (phone screen-pop) problems as an ordinary toast. The
@@ -1181,12 +1206,12 @@ int main(int argc, char *argv[])
     // is told nothing and simply stops seeing who is calling.
     if (CtiService *cti = window.ctiService()) {
         QObject::connect(cti, &CtiService::pairingMessage, &notifStack,
-                         [&notifStack, &notifications](const QString &message, bool isError) {
+                         [showPopup, &notifications](const QString &message, bool isError) {
             // Straight to the stack, so NotificationManager's Do Not Disturb gate
             // does not see it: apply the same rule here. It is an unprompted
             // notice from the phone service, not feedback on something the user did.
             if (isError && !notifications.isDoNotDisturb())
-                notifStack.notify(QObject::tr("Phone"), message, QString());
+                showPopup(QObject::tr("Phone"), message, QString());
         });
     }
     // A saved attachment says where it went. Straight to the stack, NOT via
@@ -1200,11 +1225,11 @@ int main(int argc, char *argv[])
     // a document that just opened in front of the user is noise about
     // something they can already see.
     QObject::connect(&messages, &MessageListModel::fileDownloaded, &notifStack,
-                     [&notifStack](const QString &savePath, bool opened) {
+                     [showPopup](const QString &savePath, bool opened) {
         if (opened)
             return;
-        notifStack.notify(QObject::tr("Saved to Downloads"),
-                          QFileInfo(savePath).fileName(), QString());
+        showPopup(QObject::tr("Saved to Downloads"),
+                  QFileInfo(savePath).fileName(), QString());
     });
 
     // #78 (add-to-call) -- when a 2nd call arrives during an active call (#77),
@@ -1540,6 +1565,12 @@ int main(int argc, char *argv[])
         pendingAddCallerToken = token;
         pendingAddCallerName = name;
         notifications.notify(name, QObject::tr("is calling — click to add them to your call"), true, token);
+    });
+    // Somebody calls and this computer cannot take calls: say so once, their call rings elsewhere.
+    QObject::connect(&callManager, &CallManager::callCannotBeTaken, &notifications,
+                     [&notifications](const QString &name, const QString &token) {
+        notifications.notify(name, QObject::tr("is calling. Calls do not work in TalQ on this computer; "
+                                               "answer on another device."), true, token);
     });
     // #78 -- add-to-call outcome feedback.
     QObject::connect(&callManager, &CallManager::addToCallResult, &notifications,

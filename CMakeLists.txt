@@ -119,6 +119,7 @@ qt_add_executable(talq
     src/core/EntryController.cpp
     src/core/SignalingClient.cpp
     src/core/Version.cpp
+    src/core/MediaRequirements.cpp
     src/core/CtiClient.cpp
     src/core/WebSocketProxy.cpp
     src/core/SystemProxy.cpp
@@ -336,6 +337,25 @@ qt_add_executable(talq
 if(WIN32)
     configure_file(resources/talq.rc.in ${CMAKE_CURRENT_BINARY_DIR}/talq.rc @ONLY)
     target_sources(talq PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/talq.rc)
+endif()
+
+# What the desktop does for TalQ on Linux: its password store (libsecret), and over D-Bus its
+# notifications, idle time, screen lock and screen saver. Everything here is Linux's own, so none
+# of it is guarded file by file.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    pkg_check_modules(TALQ_SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+    target_sources(talq PRIVATE
+        src/platform/linux/Autostart.cpp
+        src/platform/linux/CrashHandler.cpp
+        src/platform/linux/DesktopNotifier.cpp
+        src/platform/linux/DesktopSession.cpp
+        src/platform/linux/SecretStore.cpp
+        src/platform/linux/SoundPlayer.cpp
+        src/platform/linux/Startup.cpp
+        resources/linux.qrc
+    )
+    target_link_libraries(talq PRIVATE Qt6::DBus PkgConfig::TALQ_SECRET)
 endif()
 
 # Build timestamp
@@ -726,5 +746,13 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS talq RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The name is the application id (src/platform/linux/AppId.h): Wayland finds a window's icon by it.
+    set(_talq_app_id io.github.kalinbogatzevski.talq)
+    install(FILES resources/linux/${_talq_app_id}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES resources/linux/${_talq_app_id}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES resources/logo.png RENAME ${_talq_app_id}.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
+endif()
 
 # ==== sync-public truncates here (the generic app target is complete above; the private test harnesses below reference tests/ files that are not in the public mirror) ====

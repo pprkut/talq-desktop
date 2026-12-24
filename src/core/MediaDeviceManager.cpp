@@ -103,6 +103,22 @@ void mergeCameraModes(QVector<CameraMode> &into, const QVector<CameraMode> &add)
     sortModesBestFirst(into);
 }
 
+// GStreamer 1.28 starts the device providers on a thread of its own and says on the bus when it has
+// finished. Up to 1.28.2 nothing else waits for it: the device list can still be empty, and a stop in
+// the middle, just after a provider failed to start, frees a list twice (seen with no sound server).
+void waitUntilStarted(GstDeviceMonitor *monitor)
+{
+#if GST_CHECK_VERSION(1, 28, 0)
+    GstBus *bus = gst_device_monitor_get_bus(monitor);
+    GstMessage *msg = gst_bus_timed_pop_filtered(bus, 10 * GST_SECOND, GST_MESSAGE_DEVICE_MONITOR_STARTED);
+    if (msg) gst_message_unref(msg);
+    else qWarning() << "MediaDeviceManager: the device providers are still starting after 10 s";
+    gst_object_unref(bus);
+#else
+    Q_UNUSED(monitor);
+#endif
+}
+
 // Truncated raw caps, logged only when a camera yields zero parseable
 // modes — turns "only Auto" field reports into authoritative evidence
 // without another round trip.
@@ -180,6 +196,7 @@ MediaDeviceManager::MediaDeviceManager(QObject *parent)
 MediaDeviceManager::~MediaDeviceManager()
 {
     if (m_liveMonitor) {
+        waitUntilStarted(m_liveMonitor);
         gst_device_monitor_stop(m_liveMonitor);
         gst_object_unref(m_liveMonitor);
         m_liveMonitor = nullptr;
@@ -247,6 +264,7 @@ static void enumerateDevicesImpl(QVector<MediaDevice> &aIn,
         return;
     }
 
+    waitUntilStarted(monitor);
     GList *devices = gst_device_monitor_get_devices(monitor);
     for (GList *it = devices; it; it = it->next) {
         GstDevice *dev = GST_DEVICE(it->data);

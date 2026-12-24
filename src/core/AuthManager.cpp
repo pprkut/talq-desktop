@@ -15,15 +15,24 @@
 #include <windows.h>
 #include <wincred.h>
 #pragma comment(lib, "advapi32.lib")
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/SecretStore.h"
 #endif
 
-// --- Secure credential storage via Windows Credential Manager ---
+// --- Secure credential storage: Windows Credential Manager; on Linux the desktop's password
+// store (platform/linux/SecretStore.h) ---
 
 // A side-by-side test build keeps its own target (core/InstanceProfile.h).
+#ifdef Q_OS_LINUX
+static const QString CRED_TARGET = talq::profile::kSideBySide
+    ? QStringLiteral("TalQ-SideBySide/NextcloudAppPassword") : QStringLiteral("TalQ/NextcloudAppPassword");
+#else
 static const wchar_t *CRED_TARGET = talq::profile::kSideBySide
     ? L"TalQ-SideBySide/NextcloudAppPassword" : L"TalQ/NextcloudAppPassword";
+#endif
 
-static void savePasswordSecure(const QString &password)
+// False when it could not be stored: the sign-in then lasts until TalQ quits.
+static bool savePasswordSecure(const QString &password)
 {
 #ifdef Q_OS_WIN
     QByteArray utf8 = password.toUtf8();
@@ -33,9 +42,12 @@ static void savePasswordSecure(const QString &password)
     cred.CredentialBlobSize = static_cast<DWORD>(utf8.size());
     cred.CredentialBlob = reinterpret_cast<LPBYTE>(utf8.data());
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    CredWriteW(&cred, 0);
+    return CredWriteW(&cred, 0);
+#elif defined(Q_OS_LINUX)
+    return talq::secrets::save(CRED_TARGET, password.toUtf8());
 #else
     Q_UNUSED(password)
+    return false;
 #endif
 }
 
@@ -50,6 +62,9 @@ static QString loadPasswordSecure()
         CredFree(cred);
         return pw;
     }
+#elif defined(Q_OS_LINUX)
+    if (const auto pw = talq::secrets::load(CRED_TARGET))
+        return QString::fromUtf8(*pw);
 #endif
     return {};
 }
@@ -58,6 +73,8 @@ static void deletePasswordSecure()
 {
 #ifdef Q_OS_WIN
     CredDeleteW(CRED_TARGET, CRED_TYPE_GENERIC, 0);
+#elif defined(Q_OS_LINUX)
+    talq::secrets::remove(CRED_TARGET);
 #endif
 }
 
@@ -676,8 +693,15 @@ void AuthManager::saveCredentials()
     m_settings.setValue("auth/serverUrl", m_serverUrl);
     m_settings.setValue("auth/user", m_user);
     // Password goes to Windows Credential Manager, NOT QSettings
-    savePasswordSecure(m_password);
+    const bool kept = savePasswordSecure(m_password);
     m_settings.remove("auth/password");  // ensure no plaintext copy
+#ifdef Q_OS_LINUX
+    // A Windows PC always has its Credential Manager; a Linux desktop may have no password store.
+    if (!kept)
+        emit passwordNotKept();
+#else
+    Q_UNUSED(kept)
+#endif
 }
 
 void AuthManager::clearCredentials()

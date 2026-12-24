@@ -169,7 +169,7 @@ private:
     QMenu *m_trayMenu = nullptr;
     QWidget *m_window = nullptr;
     QString m_soundId = "chime";       // see header doc for valid values
-    QString m_notifStyle = "popup";    // "popup" (TalQ's own desktop card) or "windows" (toast)
+    QString m_notifStyle = "popup";    // "popup" (TalQ's own desktop card) or "windows" (the system's own; Linux only so far)
     bool m_notificationsEnabled = true;
     bool m_countMutedChats = false;
     bool m_doNotDisturb = false;
@@ -191,5 +191,7 @@ private:
     // Qt6 dropped QtWinExtras, so we go straight to ITaskbarList3.
     void updateTaskbarOverlay(int count);
     ITaskbarList3 *m_taskbar = nullptr;
+#elif defined(Q_OS_LINUX)
+    class AudioPlayer *m_systemSound = nullptr;   // "System default": the desktop's own sound
 #endif
 };

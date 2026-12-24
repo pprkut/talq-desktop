@@ -4,6 +4,8 @@
 #include <QtGlobal>
 #ifdef Q_OS_WIN
 #  include <windows.h>
+#elif defined(Q_OS_LINUX)
+#  include "platform/linux/DesktopSession.h"
 #endif
 
 namespace talq {
@@ -37,6 +39,8 @@ void PowerStateInhibitor::apply(bool active)
         qWarning() << "PowerStateInhibitor: SetThreadExecutionState failed";
     else
         qInfo() << "PowerStateInhibitor: system and display kept on =" << active;
+#elif defined(Q_OS_LINUX)
+    DesktopSession::instance().setKeepAwake(active);
 #else
     Q_UNUSED(active);
 #endif

@@ -42,6 +42,36 @@ QString fmtDuration(int sec)
     if (h > 0) return QString::asprintf("%d:%02d:%02d", h, m, s);
     return QString::asprintf("%d:%02d", m, s);
 }
+// What the notice about a camera or microphone that did not open tells the user to do. One text each,
+// as the notice's height is measured from it before it is drawn.
+QString cameraNoticeHint()
+{
+#ifdef Q_OS_WIN
+    return CallStage::tr("Others can't see you. Close any app that might "
+                         "be using the camera, or allow camera access in "
+                         "Windows Settings > Privacy > Camera, then turn "
+                         "your camera off and on again.");
+#else
+    return CallStage::tr("Others can't see you. Close any app that might "
+                         "be using the camera, or choose another one in "
+                         "Settings, then turn your camera off and on again.");
+#endif
+}
+
+QString micNoticeHint()
+{
+#ifdef Q_OS_WIN
+    return CallStage::tr("Others can't hear you. Close any app that might "
+                         "be using the microphone, or allow microphone "
+                         "access in Windows Settings > Privacy > "
+                         "Microphone, then end and rejoin the call.");
+#else
+    return CallStage::tr("Others can't hear you. Check that a microphone is "
+                         "connected and switched on in the system's sound "
+                         "settings, then end and rejoin the call.");
+#endif
+}
+
 QFont monoFont(int px)
 {
     QFont f(QStringLiteral("Consolas"));
@@ -1959,10 +1989,7 @@ qreal CallStage::cameraBannerHeight(const PainterTheme &th) const
     // paintTopCenterNotices() stacking pre-pass BEFORE anything is drawn,
     // since the banner's height never depends on where it ends up on screen.
     if (!m_call || !m_call->isCameraUnavailable()) return 0.0;
-    const QString hint = tr("Others can't see you. Close any app that might "
-                            "be using the camera, or allow camera access in "
-                            "Windows Settings > Privacy > Camera, then turn "
-                            "your camera off and on again.");
+    const QString hint = cameraNoticeHint();
     QFont tf = th.systemFont(); tf.setBold(true);
     QFont hf = th.systemFont();
     QFontMetrics tfm(tf), hfm(hf);
@@ -1986,10 +2013,7 @@ void CallStage::paintCameraBanner(QPainter &p, const PainterTheme &th, qreal by)
     if (!m_call || !m_call->isCameraUnavailable()) return;
 
     const QString title = tr("Your camera isn't available");
-    const QString hint  = tr("Others can't see you. Close any app that might "
-                             "be using the camera, or allow camera access in "
-                             "Windows Settings > Privacy > Camera, then turn "
-                             "your camera off and on again.");
+    const QString hint  = cameraNoticeHint();
 
     QFont tf = th.systemFont(); tf.setBold(true);
     QFont hf = th.systemFont();
@@ -2034,10 +2058,7 @@ qreal CallStage::micBannerHeight(const PainterTheme &th) const
     // the camera banner is also live; paintTopCenterNotices decides stacking
     // order, this only answers "how tall would my own banner be".
     if (!m_call || !m_call->isMicUnavailable()) return 0.0;
-    const QString hint = tr("Others can't hear you. Close any app that might "
-                            "be using the microphone, or allow microphone "
-                            "access in Windows Settings > Privacy > "
-                            "Microphone, then end and rejoin the call.");
+    const QString hint = micNoticeHint();
     QFont tf = th.systemFont(); tf.setBold(true);
     QFont hf = th.systemFont();
     QFontMetrics tfm(tf), hfm(hf);
@@ -2061,10 +2082,7 @@ void CallStage::paintMicBanner(QPainter &p, const PainterTheme &th, qreal by)
     if (!m_call || !m_call->isMicUnavailable()) return;
 
     const QString title = tr("Your microphone isn't available");
-    const QString hint  = tr("Others can't hear you. Close any app that might "
-                             "be using the microphone, or allow microphone "
-                             "access in Windows Settings > Privacy > "
-                             "Microphone, then end and rejoin the call.");
+    const QString hint  = micNoticeHint();
 
     QFont tf = th.systemFont(); tf.setBold(true);
     QFont hf = th.systemFont();

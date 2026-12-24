@@ -10,7 +10,12 @@
 // GitHub does not work, an active organisation whose brand file names an
 // "updates" manifest is updated from that.
 namespace TalQUpdates {
+#ifdef Q_OS_WIN
     constexpr bool kEnabled       = true;
+#else
+    // Releases carry a Windows installer only; elsewhere the package manager updates TalQ.
+    constexpr bool kEnabled       = false;
+#endif
     constexpr auto kGithubApi     =
         "https://api.github.com/repos/kalinbogatzevski/talq-desktop/releases/latest";
     // "TalQ for your phone" (Settings > Account): the QR code's one link, the

@@ -129,6 +129,9 @@ signals:
     void restoringChanged();
     void statusChanged();
     void serverInfoChanged();
+    // The app password could not be stored (no password store on this Linux desktop): signed in,
+    // but only until TalQ quits.
+    void passwordNotKept();
 
 private:
     void initiateLoginFlow();

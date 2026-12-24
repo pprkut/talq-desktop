@@ -115,6 +115,25 @@ those attribution requirements.
   versions.
 - <https://github.com/rsms/inter> · <https://openfontlicense.org/>
 
+## Uno Fluent Icons font (`resources/fonts/uno-fluent-icons.ttf`, Linux only)
+
+- **License:** Apache License 2.0 (Uno Platform fonts); the glyphs are built
+  from Microsoft's Fluent UI System Icons, MIT License, © 2020 Microsoft Corporation
+- **Usage:** embedded, unmodified, in Linux builds only, where the system has
+  none of the Segoe icon fonts Windows brings
+- Source: <https://github.com/unoplatform/uno.fonts> (commit `efff0443`,
+  `uno-fluentui-assets.ttf`) ·
+  <https://github.com/microsoft/fluentui-system-icons>
+- The MIT License text is the one given for Feather Icons below; the Apache
+  License 2.0 text is in `LICENSE`.
+
+## libsecret (Linux only)
+
+- **License:** LGPL-2.1-or-later
+- **Usage:** linked dynamically, from the system's package; keeps the
+  passwords in the desktop's password store. Not bundled.
+- <https://gitlab.gnome.org/GNOME/libsecret>
+
 ## Feather Icons (`resources/icons/`)
 
 - **License:** MIT
@@ -188,7 +207,8 @@ those attribution requirements.
 - "Segoe Fluent Icons" / "Segoe MDL2 Assets" / "Segoe UI Symbol" are
   referenced only as font-family fallbacks for symbol glyphs. These
   Microsoft fonts are **not** bundled or redistributed; the application
-  relies on the copy provided by the operating system.
+  relies on the copy provided by the operating system. Linux builds use the
+  Uno Fluent Icons font above instead.
 
 ---
 

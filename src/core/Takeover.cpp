@@ -604,6 +604,12 @@ namespace talq::takeover {
 
 void runAtStart(Organisation &organisation)
 {
+#ifndef Q_OS_WIN
+    // The earlier per-organisation installs were Windows programs: there is nothing to take over,
+    // and everything below reads the registry.
+    Q_UNUSED(organisation)
+    return;
+#endif
     QSettings own;
     own.setFallbacksEnabled(false);
     const std::optional<QJsonObject> r = readRecord();

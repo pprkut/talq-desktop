@@ -19,6 +19,8 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_LINUX)
+#include "platform/linux/DesktopSession.h"
 #endif
 
 namespace {
@@ -230,13 +232,16 @@ void UserStatusManager::onIdleTick()
     const DWORD nowTicks  = GetTickCount();
     const DWORD idleTicks = nowTicks - lii.dwTime;   // modular unsigned, handles 49.7-d wrap
     const qint64 idleMs   = qint64(idleTicks);
+#elif defined(Q_OS_LINUX)
+    // A desktop that does not tell the idle time counts as in use: the screen lock still turns
+    // the status to Away (sessionUnavailable).
+    const qint64 idleMs = talq::DesktopSession::instance().idleMs().value_or(0);
 #else
-    // Non-Windows: no idle source plumbed today. Explicit return so the
-    // dead comparisons below never run.
+    // No idle source plumbed today. Explicit return so the dead comparisons below never run.
     return;
 #endif
 
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (!m_autoAwayActive && (idleMs >= kIdleAwayThresholdMs || sessionUnavailable())) {
         setAutomaticAway(m_screenSaverRunning ? "screensaver" :
                          m_sessionLocked ? "session locked" :
@@ -571,6 +576,9 @@ void UserStatusManager::assertOnlineInMeeting()
     LASTINPUTINFO lii{};
     lii.cbSize = sizeof(lii);
     if (GetLastInputInfo(&lii) && qint64(DWORD(GetTickCount() - lii.dwTime)) >= kIdleAwayThresholdMs)
+        return;
+#elif defined(Q_OS_LINUX)
+    if (talq::DesktopSession::instance().idleMs().value_or(0) >= kIdleAwayThresholdMs)
         return;
 #endif
     m_sinceMeetingOnline.start();

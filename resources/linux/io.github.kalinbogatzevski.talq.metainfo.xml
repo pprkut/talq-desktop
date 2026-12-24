@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.kalinbogatzevski.talq</id>
+  <name>TalQ</name>
+  <summary>Client for Nextcloud Talk</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.kalinbogatzevski">
+    <name>Kalin Bogatzevski</name>
+  </developer>
+  <description>
+    <p>TalQ is an unofficial desktop client for Nextcloud Talk: your chats, topics and files in a native application.</p>
+  </description>
+  <launchable type="desktop-id">io.github.kalinbogatzevski.talq.desktop</launchable>
+  <url type="homepage">https://github.com/kalinbogatzevski/talq-desktop</url>
+  <url type="bugtracker">https://github.com/kalinbogatzevski/talq-desktop/issues</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+</component>

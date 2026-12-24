@@ -6,6 +6,9 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <psapi.h>
+#elif defined(Q_OS_LINUX)
+#include <QFile>
+#include <unistd.h>
 #endif
 
 DebugMonitor::DebugMonitor(QObject *parent)
@@ -121,6 +124,11 @@ qint64 DebugMonitor::readProcessMemoryMB()
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
         return static_cast<qint64>(pmc.WorkingSetSize / 1024 / 1024);
     }
+#elif defined(Q_OS_LINUX)
+    // Second field: resident pages.
+    QFile f(QStringLiteral("/proc/self/statm"));
+    if (f.open(QIODevice::ReadOnly))
+        return f.readAll().split(' ').value(1).toLongLong() * sysconf(_SC_PAGESIZE) / 1024 / 1024;
 #endif
     return 0;
 }
@@ -135,6 +143,25 @@ bool DebugMonitor::readSystemMemoryMB(qint64 &totalMb, qint64 &availMb, int &loa
         availMb = static_cast<qint64>(ms.ullAvailPhys / (1024ull * 1024ull));
         loadPct = static_cast<int>(ms.dwMemoryLoad);
         return true;
+    }
+#elif defined(Q_OS_LINUX)
+    QFile f(QStringLiteral("/proc/meminfo"));
+    if (f.open(QIODevice::ReadOnly)) {
+        qint64 totalKb = 0, availKb = -1;
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        for (const QByteArray &line : lines) {
+            const auto kb = [&line] { return line.simplified().split(' ').value(1).toLongLong(); };
+            if (line.startsWith("MemTotal:"))
+                totalKb = kb();
+            else if (line.startsWith("MemAvailable:"))
+                availKb = kb();
+        }
+        if (totalKb > 0 && availKb >= 0) {
+            totalMb = totalKb / 1024;
+            availMb = availKb / 1024;
+            loadPct = int(100 * (totalKb - availKb) / totalKb);
+            return true;
+        }
     }
 #endif
     // Probe failed / unsupported platform — hand back sentinels the caller
