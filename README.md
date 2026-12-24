@@ -285,6 +285,10 @@ To produce a packaged Windows installer, compile `installer/talq-setup.iss`
 with Inno Setup (`ISCC` on PATH); the release script that stages its input
 is not in the public repo.
 
+## Build from source (Linux)
+
+The Linux port is in progress. How to build it: [docs/BUILD-LINUX.md](docs/BUILD-LINUX.md).
+
 ## Usage
 
 Launch TalQ, sign in through your Nextcloud server's browser login
