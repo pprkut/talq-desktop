@@ -1,0 +1,19 @@
+# What a build on Ubuntu 26.04 / Debian needs. Read by .github/workflows/linux.yml and
+# meant for: sudo apt install $(sed 's/#.*//' scripts/linux/build-deps-ubuntu.txt)
+g++
+cmake
+ninja-build
+pkg-config
+python3
+qt6-base-dev
+qt6-base-private-dev
+qt6-websockets-dev
+qt6-multimedia-dev
+qt6-svg-dev
+libgl-dev
+libmd4c-dev
+libssl-dev
+libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev
+libgstreamer-plugins-bad1.0-dev
+libonnxruntime-dev      # optional: background blur; without it the build stubs it

@@ -1,0 +1,32 @@
+# Builds TalQ on Linux. Ubuntu 26.04 is the first Ubuntu with the Qt 6.10 and
+# GStreamer 1.28 the Windows build uses, so it runs in that container whatever
+# the runner itself is.
+name: linux
+
+on:
+  push:
+    branches: [main, 'linux-port/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain + Qt6 + GStreamer
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $(sed 's/#.*//' scripts/linux/build-deps-ubuntu.txt)
+
+      - name: Configure + build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target talq

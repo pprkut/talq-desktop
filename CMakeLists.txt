@@ -28,8 +28,12 @@ find_package(Qt6 REQUIRED COMPONENTS
     Svg
     WebSockets
     Widgets
-    GuiPrivate
 )
+# Qt 6.10 moved the private Gui headers into a package of their own; before that the
+# target came with Qt6::Gui and there was no such package to ask for.
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 
 # Markdown (src/core/MarkdownHtml.cpp): messages are parsed as CommonMark + GFM,
 # the grammar Talk's own client draws, by md4c -- the same parser Qt uses for
@@ -61,16 +65,35 @@ if(WIN32)
     target_link_libraries(talq-download-mark PRIVATE ole32)
 endif()
 
-# GStreamer (for calls)
-set(GSTREAMER_ROOT "C:/msys64/mingw64" CACHE PATH "GStreamer installation root")
-set(GST_INCLUDE_DIRS
-    "${GSTREAMER_ROOT}/include/gstreamer-1.0"
-    "${GSTREAMER_ROOT}/include/glib-2.0"
-    "${GSTREAMER_ROOT}/lib/glib-2.0/include"
-    "${GSTREAMER_ROOT}/include"
-)
-set(GST_LIBRARY_DIRS "${GSTREAMER_ROOT}/lib")
-set(GST_LIBRARIES gstreamer-1.0 gstsdp-1.0 gstwebrtc-1.0 gstapp-1.0 gstbase-1.0 gstvideo-1.0 gstrtp-1.0 gobject-2.0 glib-2.0 intl)
+# GStreamer (for calls). On Windows it comes from the MSYS2 prefix by path; everywhere
+# else pkg-config knows where it is, and knows the right directories for a cross build too.
+if(WIN32)
+    set(GSTREAMER_ROOT "C:/msys64/mingw64" CACHE PATH "GStreamer installation root")
+    set(GST_INCLUDE_DIRS
+        "${GSTREAMER_ROOT}/include/gstreamer-1.0"
+        "${GSTREAMER_ROOT}/include/glib-2.0"
+        "${GSTREAMER_ROOT}/lib/glib-2.0/include"
+        "${GSTREAMER_ROOT}/include"
+    )
+    set(GST_LIBRARY_DIRS "${GSTREAMER_ROOT}/lib")
+    set(GST_LIBRARIES gstreamer-1.0 gstsdp-1.0 gstwebrtc-1.0 gstapp-1.0 gstbase-1.0 gstvideo-1.0 gstrtp-1.0 gobject-2.0 glib-2.0 intl)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(TALQ_GST REQUIRED IMPORTED_TARGET
+        gstreamer-1.0>=1.24
+        gstreamer-sdp-1.0
+        gstreamer-webrtc-1.0
+        gstreamer-app-1.0
+        gstreamer-base-1.0
+        gstreamer-video-1.0
+        gstreamer-rtp-1.0
+        gobject-2.0
+        glib-2.0
+    )
+    set(GST_INCLUDE_DIRS "")
+    set(GST_LIBRARY_DIRS "")
+    set(GST_LIBRARIES PkgConfig::TALQ_GST)
+endif()
 
 find_package(Python3 COMPONENTS Interpreter)
 
@@ -300,7 +323,6 @@ qt_add_executable(talq
     resources/stickers.qrc
     resources/splash.qrc
     resources/home.qrc
-    ${CMAKE_CURRENT_BINARY_DIR}/talq.rc
 )
 
 # Windows version resource. Generated so FILEVERSION/ProductVersion track the
@@ -311,7 +333,10 @@ qt_add_executable(talq
 # Do NOT write the project(...) declaration verbatim in a comment anywhere in this
 # file: scripts/build-release.sh greps for that exact text to read the version, and
 # a second match silently corrupts it (it did — this comment used to do it).
-configure_file(resources/talq.rc.in ${CMAKE_CURRENT_BINARY_DIR}/talq.rc @ONLY)
+if(WIN32)
+    configure_file(resources/talq.rc.in ${CMAKE_CURRENT_BINARY_DIR}/talq.rc @ONLY)
+    target_sources(talq PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/talq.rc)
+endif()
 
 # Build timestamp
 string(TIMESTAMP TALQ_BUILD_TS "%m%d-%H%M")
@@ -627,8 +652,27 @@ endif()
 # import library is mingw-generated via gendef + dlltool from the .dll.
 # Default ON when TALQ_BG is on; the option exists so a slim port
 # (e.g. a CI build that doesn't need the engine) can drop it.
-option(TALQ_BG_ORT "Link ONNX Runtime for real selfie segmentation" ON)
-if(TALQ_BG AND TALQ_BG_ORT)
+#
+# Elsewhere it is the distribution's own package, found by pkg-config. That one is
+# optional: not every distribution has it, so the default follows what is installed.
+set(_talq_ort_default ON)
+if(NOT WIN32)
+    pkg_check_modules(TALQ_ORT QUIET IMPORTED_TARGET libonnxruntime)
+    if(NOT TALQ_ORT_FOUND)
+        set(_talq_ort_default OFF)
+    endif()
+endif()
+option(TALQ_BG_ORT "Link ONNX Runtime for real selfie segmentation" ${_talq_ort_default})
+if(TALQ_BG AND TALQ_BG_ORT AND NOT WIN32)
+    if(NOT TALQ_ORT_FOUND)
+        message(FATAL_ERROR
+            "TALQ_BG_ORT=ON but pkg-config does not know libonnxruntime. Install its "
+            "development package, or disable with -DTALQ_BG_ORT=OFF for a stub-only build.")
+    endif()
+    target_link_libraries(talq PRIVATE PkgConfig::TALQ_ORT)
+    target_compile_definitions(talq PRIVATE TALQ_BG_ORT)
+    message(STATUS "TalQ: ONNX Runtime ${TALQ_ORT_VERSION} ENABLED for selfie segmentation")
+elseif(TALQ_BG AND TALQ_BG_ORT)
     set(_ort_dir "${CMAKE_SOURCE_DIR}/third_party/onnxruntime")
     if(NOT EXISTS "${_ort_dir}/lib/libonnxruntime.dll.a")
         message(FATAL_ERROR
@@ -680,6 +724,7 @@ if(WIN32)
     target_link_libraries(talq PRIVATE mfuuid strmiids)
 endif()
 
-install(TARGETS talq RUNTIME DESTINATION bin)
+include(GNUInstallDirs)
+install(TARGETS talq RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # ==== sync-public truncates here (the generic app target is complete above; the private test harnesses below reference tests/ files that are not in the public mirror) ====
