@@ -352,6 +352,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/platform/linux/CrashHandler.cpp
         src/platform/linux/DesktopNotifier.cpp
         src/platform/linux/DesktopSession.cpp
+        src/platform/linux/GpuInfo.cpp
         src/platform/linux/SecretStore.cpp
         src/platform/linux/SoundPlayer.cpp
         src/platform/linux/Startup.cpp
@@ -768,7 +769,7 @@ if(TALQ_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(talq-call-loopback PRIVATE $<TARGET_PROPERTY:talq,COMPILE_DEFINITIONS>)
     target_link_libraries(talq-call-loopback PRIVATE $<TARGET_PROPERTY:talq,LINK_LIBRARIES>)
     target_link_directories(talq-call-loopback PRIVATE ${GST_LIBRARY_DIRS})
-    foreach(_part devices call missing-microphone no-sound-server)
+    foreach(_part devices call missing-microphone no-sound-server video)
         add_test(NAME call-${_part}
             COMMAND ${CMAKE_SOURCE_DIR}/tests/linux/sound-session.sh $<TARGET_FILE:talq-call-loopback> ${_part})
         set_tests_properties(call-${_part} PROPERTIES TIMEOUT 120)

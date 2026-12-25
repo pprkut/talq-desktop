@@ -25,6 +25,7 @@
 // (typically the Qt main thread); the cross-thread hop is therefore
 // implicit through the queued imageReady connection.
 
+#include "core/MediaElements.h"
 #include <QObject>
 #include <QImage>
 #include <QPointer>
@@ -42,11 +43,11 @@ public:
     explicit BgPreviewSource(BackgroundEngine *engine, QObject *parent = nullptr);
     ~BgPreviewSource() override;
 
-    // Open the system default camera (mfvideosrc preferred) and start
+    // Open a camera (by default the system's first) and start
     // emitting imageReady at ~15 fps. Returns false if no camera could
     // be opened OR the chain failed to PLAY. On failure imageReady
     // never fires; the caller should display a placeholder.
-    bool start();
+    bool start(const talq::media::Camera &camera = {});
     void stop();
     bool isRunning() const { return m_running; }
 

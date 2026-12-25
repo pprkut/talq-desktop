@@ -468,7 +468,7 @@ bool ScreenSharePipeline::start(const QString &stunServer, const QList<TurnServe
     GstElement *profileCaps = (venc && useH264) ? gst_element_factory_make(
                                  "capsfilter", nullptr) : nullptr;
     if (profileCaps) {
-        GstCaps *pc = gst_caps_from_string("video/x-h264,profile=constrained-baseline");
+        GstCaps *pc = webrtcH264EncoderCaps(venc, m_capW, m_capH);
         g_object_set(profileCaps, "caps", pc, nullptr);
         gst_caps_unref(pc);
     }
@@ -577,12 +577,7 @@ bool ScreenSharePipeline::start(const QString &stunServer, const QList<TurnServe
     {
         const int gop = talq::keyframeIntervalFrames(m_shareFps, 3);
         if (gop > 0) {
-            GObjectClass *k = G_OBJECT_GET_CLASS(venc);
-            const char *prop = nullptr;
-            if (g_object_class_find_property(k, "key-int-max"))   prop = "key-int-max";
-            else if (g_object_class_find_property(k, "gop-size")) prop = "gop-size";
-            if (prop) {
-                g_object_set(venc, prop, (gint)gop, nullptr);
+            if (const char *prop = setWebrtcVideoEncoderGop(venc, gop)) {
                 qInfo().nospace() << "ScreenSharePipeline: periodic IDR every "
                                   << gop << " frames (~3 s at " << m_shareFps
                                   << " fps) via " << prop;

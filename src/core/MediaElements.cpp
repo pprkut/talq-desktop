@@ -1,6 +1,10 @@
 #include "core/MediaElements.h"
+#include <gst/base/gstbasesrc.h>
 
 #include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QThread>
 
 namespace talq::media {
@@ -79,6 +83,7 @@ void setPulseDevice(GstElement *e, const QByteArray &id, const char *defaultName
 
 const char *const kMicrophoneFactories[] = { "wasapi2src", "wasapisrc", "autoaudiosrc", nullptr };
 const char *const kSpeakerFactories[] = { "wasapi2sink", "wasapisink", "directsoundsink", "autoaudiosink", nullptr };
+const char *const kCameraFactories[] = { "mfvideosrc", "ksvideosrc", nullptr };
 
 GstElement *makeMicrophone(const char *name, const QByteArray &deviceId, Latency latency)
 {
@@ -144,10 +149,23 @@ bool switchesDeviceLive(GstElement *e)
 
 bool isOnDevice(GstElement *, const QByteArray &) { return true; }
 
+GstElement *makeCamera(const char *name, const Camera &camera)
+{
+    for (const char *const *f = kCameraFactories; *f; ++f)
+        if (GstElement *e = gst_element_factory_make(*f, name)) {
+            g_object_set(e, "device-index", camera.index, nullptr);
+            return e;
+        }
+    return nullptr;
+}
+
 #else
 
 const char *const kMicrophoneFactories[] = { "pulsesrc", "autoaudiosrc", nullptr };
 const char *const kSpeakerFactories[] = { "pulsesink", "autoaudiosink", nullptr };
+const char *const kCameraFactories[] = { "v4l2src", "pipewiresrc", nullptr };
+
+static constexpr char kPipeWireCamera[] = "pipewire:";
 
 GstElement *makeMicrophone(const char *name, const QByteArray &deviceId, Latency)
 {
@@ -208,6 +226,86 @@ bool isOnDevice(GstElement *e, const QByteArray &id)
         QThread::msleep(100);
     }
     return false;
+}
+
+GstElement *makePipeWireSource(const char *name)
+{
+    GstElement *e = gst_element_factory_make("pipewiresrc", name);
+    if (!e) return nullptr;
+    g_object_set(e, "client-name", "TalQ", "provide-clock", FALSE, nullptr);
+    // GstBaseSrc holds each picture back until its own time has come: with these times, for as long as
+    // the computer has been on. do-timestamp only shifts them by the first, and a desktop's first picture
+    // can be an empty one stamped 0. They are live, so there is nothing to wait for. (This is the class
+    // of pipewiresrc, which nothing but TalQ uses in this process.)
+    GST_BASE_SRC_GET_CLASS(e)->get_times = [](GstBaseSrc *, GstBuffer *, GstClockTime *start, GstClockTime *end) {
+        *start = *end = GST_CLOCK_TIME_NONE;
+    };
+    GstPad *pad = gst_element_get_static_pad(e, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, [](GstPad *p, GstPadProbeInfo *info, gpointer) {
+        GstElement *element = gst_pad_get_parent_element(p);
+        GstBuffer *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
+        GST_BUFFER_PTS(buffer) = element ? gst_element_get_current_running_time(element) : GST_CLOCK_TIME_NONE;
+        GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
+        GST_PAD_PROBE_INFO_DATA(info) = buffer;
+        if (element) gst_object_unref(element);
+        return GST_PAD_PROBE_OK;
+    }, nullptr, nullptr);
+    gst_object_unref(pad);
+    return e;
+}
+
+GstElement *makeCamera(const char *name, const Camera &camera)
+{
+    if (camera.id.startsWith(kPipeWireCamera)) {
+        GstElement *e = makePipeWireSource(name);
+        if (!e) return nullptr;
+        // The element tells PipeWire what kind of stream it is only when the pipeline names a format.
+        // Before a decodebin it does not, and a stream of no kind is not connected to anything.
+        GstStructure *props = gst_structure_new("props",
+            "media.type", G_TYPE_STRING, "Video", "media.category", G_TYPE_STRING, "Capture",
+            "media.role", G_TYPE_STRING, "Camera", nullptr);
+        g_object_set(e, "target-object", camera.id.constData() + qstrlen(kPipeWireCamera),
+                     "stream-properties", props, nullptr);
+        gst_structure_free(props);
+        return e;
+    }
+    // Without a camera in the list v4l2src tries /dev/video0 and says what is wrong with it.
+    GstElement *e = gst_element_factory_make("v4l2src", name);
+    if (e && !camera.id.isEmpty()) g_object_set(e, "device", camera.id.constData(), nullptr);
+    return e;
+}
+
+QByteArray cameraId(GstDevice *device)
+{
+    GstCaps *caps = gst_device_get_caps(device);
+    bool usable = false;
+    for (guint i = 0; caps && i < gst_caps_get_size(caps) && !usable; ++i) {
+        const GstStructure *s = gst_caps_get_structure(caps, i);
+        if (gst_structure_has_name(s, "image/jpeg")) usable = true;
+        if (!gst_structure_has_name(s, "video/x-raw")) continue;
+        const gchar *format = gst_structure_get_string(s, "format");   // null: a list of several
+        usable = !format || !g_str_has_prefix(format, "GRAY");
+    }
+    if (caps) gst_caps_unref(caps);
+    if (!usable) return {};
+
+    GstStructure *props = gst_device_get_properties(device);
+    if (!props) return {};
+    // GStreamer's own list and PipeWire's name the device file differently.
+    const gchar *path = gst_structure_get_string(props, "api.v4l2.path");
+    if (!path && !g_strcmp0(gst_structure_get_string(props, "device.api"), "v4l2"))
+        path = gst_structure_get_string(props, "device.path");
+    const gchar *node = gst_structure_get_string(props, "node.name");
+    QByteArray id;
+    if (path) id = path;
+    else if (node) id = kPipeWireCamera + QByteArray(node);
+    gst_structure_free(props);
+
+    if (!path) return id;
+    for (const char *names : { "/dev/v4l/by-id", "/dev/v4l/by-path" })
+        for (const QFileInfo &link : QDir(QString::fromLatin1(names)).entryInfoList(QDir::System | QDir::Files, QDir::Name))
+            if (link.canonicalFilePath() == QFile::decodeName(id)) return QFile::encodeName(link.filePath());
+    return id;
 }
 
 #endif

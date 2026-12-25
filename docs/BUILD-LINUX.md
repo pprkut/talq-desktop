@@ -70,7 +70,7 @@ notifications, through that entry.
 
 ## What works
 
-Chat and audio calls work. The camera and screen sharing come next.
+Chat, audio calls and video calls work. Screen sharing comes next.
 
 Some things depend on the desktop:
 
@@ -84,6 +84,11 @@ Some things depend on the desktop:
 - **Sound** goes through PipeWire or PulseAudio. Without either, GStreamer picks a device by itself, and
   choosing one in TalQ and the echo cancelling are not available. When you choose the device that is the
   system's default at that moment, PipeWire goes on following the default.
+- **The camera** is opened directly (V4L2), or through PipeWire when only PipeWire has it, as with the
+  camera modules of ARM boards and newer laptops.
+- **Video on the graphics card**: TalQ sends with NVIDIA's encoder, VA-API (Intel, AMD) or the encoder of
+  an ARM board (V4L2), whichever works, and otherwise on the processor. VA-API needs the driver of your
+  card, `intel-media-va-driver` or `mesa-va-drivers`. The Home page shows what is in use.
 - **Updates** come from wherever you installed TalQ; it does not look for them itself.
 
 The settings are in `~/.config/TalQ`, the message cache and the log in `~/.local/share/TalQ`.

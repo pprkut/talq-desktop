@@ -13,9 +13,11 @@
 #include "core/SubscribeWebrtcSrc.h"
 
 #include <QCoreApplication>
+#include <QColor>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QGuiApplication>
+#include <QImage>
 #include <QProcess>
 #include <QSettings>
 #include <QTimer>
@@ -258,6 +260,130 @@ void missingMicrophone()
     check(!c.silentMic && c.errors.isEmpty(), "without an error: " + c.errors.join("; "));
 }
 
+// A camera of PipeWire's, as libcamera's are: a picture of one colour in the formats of `caps`. In a
+// process of its own, which is this program again (--play): pipewiresink breaks when its reader lets
+// go, and is then started afresh.
+class PluggedInCamera
+{
+public:
+    PluggedInCamera(const QString &name, const QString &caps, const QString &colour)
+    {
+        m_process.setProcessChannelMode(QProcess::ForwardedChannels);
+        m_process.start(QCoreApplication::applicationFilePath(), { QStringLiteral("--play"), QStringLiteral(
+            "videotestsrc is-live=true pattern=solid-color foreground-color=%3 ! videoconvert ! %2 ! pipewiresink mode=provide sync=false "
+            "stream-properties=\"props,media.class=Video/Source,media.role=Camera,session.suspend-timeout-seconds=(int)0,node.name=%1,node.description=%1\"")
+            .arg(name, caps, colour) });
+    }
+    ~PluggedInCamera()
+    {
+        m_process.kill();
+        m_process.waitForFinished();
+    }
+
+private:
+    QProcess m_process;
+};
+
+void video()
+{
+    PluggedInCamera red("RedCam", "video/x-raw,format=YUY2,width=1280,height=720,framerate=30/1", "0xffd02020");
+    PluggedInCamera blue("BlueCam", "video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! jpegenc", "0xff2020d0");
+    PluggedInCamera infrared("FaceLogin", "video/x-raw,format=GRAY8,width=640,height=360,framerate=15/1", "0xffffffff");
+    spin(1500);
+
+    MediaDeviceManager m;
+    m.refresh();
+    QStringList names = m.videoInputNames();
+    names.sort();
+    if (!check(names == QStringList({"BlueCam", "RedCam"}), "the cameras, without an infrared one: " + names.join(' '))) return;
+    const auto camera = [&m](const char *name) {
+        m.setSelectedVideoInput(m.videoInputNames().indexOf(QLatin1String(name)));
+        return m.selectedCamera();
+    };
+    const CameraMode mode = m.autoCameraMode(m.videoInputNames().indexOf("RedCam"));
+    check(mode.width == 1280 && mode.height == 720 && mode.fps() == 30, "what one can do: " + mode.key());
+
+    Call c;
+    QStringList cameraErrors;
+    QObject::connect(&c.pub, &PublishPipeline::cameraError, &c.pub, [&](const QString &e) { cameraErrors << e; });
+    QImage seen;
+    QObject::connect(c.sub->videoProvider(), &VideoFrameProvider::imageReady, &c.pub, [&seen](const QImage &i) { seen = i; });
+    const auto middle = [&seen] { return seen.isNull() ? QColor(Qt::black) : seen.pixelColor(seen.width() / 2, seen.height() / 2); };
+    const auto isRed = [&] { const QColor p = middle(); return p.red() > 130 && p.blue() < 90 && p.green() < 90; };
+    const auto isBlue = [&] { const QColor p = middle(); return p.blue() > 130 && p.red() < 90 && p.green() < 90; };
+
+    c.poll.start(20);
+    if (!check(c.sub->start({}, {}, {}) && c.pub.start({}, {}, {}, true, camera("RedCam")), "a video call starts")) return;
+    c.pub.enableCamera(camera("RedCam"));
+    const bool sees = waitFor(isRed, 20000);
+    check(sees, "the other side sees the camera's picture (" + middle().name() + ')');
+    const bool moves = waitFor([&] { return c.sub->rxVideoFps() >= 8; }, 5000);
+    check(moves, QStringLiteral("moving (%1 frames a second)").arg(c.sub->rxVideoFps()));
+    check(seen.width() * 9 == seen.height() * 16, QStringLiteral("in its shape (%1x%2, %3)")
+          .arg(seen.width()).arg(seen.height()).arg(c.pub.encoderDescription()));
+
+    c.pub.disableCamera();
+    spin(1000);
+    c.pub.enableCamera(camera("RedCam"));
+    // Sooner than the watchdog that restarts a camera without frames.
+    check(waitFor([&] { return c.sub->rxVideoFps() >= 8 && isRed(); }, 3500), "off and on again");
+    check(c.offers == 1, QStringLiteral("all of it on one offer (%1)").arg(c.offers));
+    check(c.errors.isEmpty() && cameraErrors.isEmpty(), "no error: " + (c.errors + cameraErrors).join("; "));
+
+    // As the preview in the settings reads it: without naming a format.
+    GstElement *preview = gst_pipeline_new(nullptr);
+    GstElement *source = talq::media::makeCamera(nullptr, camera("BlueCam"));
+    GstElement *sink = gst_element_factory_make("appsink", nullptr);
+    gst_bin_add_many(GST_BIN(preview), source, sink, nullptr);
+    gst_element_link(source, sink);
+    gst_element_set_state(preview, GST_STATE_PLAYING);
+    GstSample *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+    check(sample, "a camera opened for a preview");
+    if (sample) gst_sample_unref(sample);
+    end(preview);
+
+    // Another camera is another sender, as in TalQ.
+    Call c2;
+    QObject::connect(c2.sub->videoProvider(), &VideoFrameProvider::imageReady, &c.pub, [&seen](const QImage &i) { seen = i; });
+    c.pub.stop();
+    c.sub->stop();
+    c2.poll.start(20);
+    if (!check(c2.sub->start({}, {}, {}) && c2.pub.start({}, {}, {}, true, camera("BlueCam")), "one with the other camera")) return;
+    c2.pub.enableCamera(camera("BlueCam"));
+    const bool seesOther = waitFor(isBlue, 20000);
+    check(seesOther, "which gives JPEG (" + middle().name() + ')');
+    check(c2.errors.isEmpty(), "no error: " + c2.errors.join("; "));
+
+}
+
+// With a camera of the kernel's. Not among the tests of CTest, which cannot count on one: CI loads the
+// kernel's test camera ("vivid") for it.
+void kernelCamera()
+{
+    MediaDeviceManager m;
+    m.refresh();
+    int at = -1;
+    for (int i = 0; i < m.videoInputs().size() && at < 0; ++i)
+        if (m.videoInputs().at(i).id.startsWith(QLatin1String("/dev/"))) at = i;
+    if (!check(at >= 0, "the kernel has a camera: " + m.videoInputNames().join(' '))) return;
+    m.setSelectedVideoInput(at);
+    check(m.autoCameraMode(at).valid(), "what it can do: " + m.autoCameraMode(at).key());
+
+    Call c;
+    QStringList cameraErrors;
+    QObject::connect(&c.pub, &PublishPipeline::cameraError, &c.pub, [&](const QString &e) { cameraErrors << e; });
+    c.poll.start(20);
+    if (!check(c.sub->start({}, {}, {}) && c.pub.start({}, {}, {}, true, m.selectedCamera()), "a video call starts")) return;
+    for (const char *when : {"on", "off and on again"}) {
+        c.pub.enableCamera(m.selectedCamera());
+        const bool moves = waitFor([&] { return c.sub->rxVideoFps() >= 8 && c.pub.cameraFirstFrameSeen(); }, 20000);
+        check(moves, QStringLiteral("%1: %2 frames a second").arg(QLatin1String(when)).arg(c.sub->rxVideoFps()));
+        c.pub.disableCamera();
+        spin(1000);
+    }
+    check(c.errors.isEmpty() && cameraErrors.isEmpty(), "no error: " + (c.errors + cameraErrors).join("; "));
+}
+
 void noSoundServer()
 {
     qputenv("PULSE_SERVER", "unix:/nowhere");
@@ -281,6 +407,15 @@ int main(int argc, char **argv)
         return 2;
     }
     gst_init(&argc, &argv);
+    if (argc == 3 && !g_strcmp0(argv[1], "--play")) {
+        for (;;) {
+            GstElement *p = play(QString::fromLocal8Bit(argv[2]));
+            GstBus *bus = gst_element_get_bus(p);
+            gst_message_unref(gst_bus_timed_pop_filtered(bus, GST_CLOCK_TIME_NONE, GST_MESSAGE_ERROR));
+            gst_object_unref(bus);
+            end(p);
+        }
+    }
     QGuiApplication app(argc, argv);
 
     const QStringList missing = talq::missingMediaComponents();
@@ -298,10 +433,12 @@ int main(int argc, char **argv)
 
     const struct { const char *name; void (*run)(); } all[] = {
         {"devices", devices}, {"call", call}, {"missing-microphone", missingMicrophone},
-        {"no-sound-server", noSoundServer},
+        {"no-sound-server", noSoundServer}, {"video", video},
+        {"kernel-camera", kernelCamera},
     };
     const QString only = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
     for (const auto &t : all) {
+        if (t.run == kernelCamera && only != QLatin1String(t.name)) continue;
         if (!QString::fromLatin1(t.name).contains(only)) continue;
         std::printf("-- %s\n", t.name);
         t.run();

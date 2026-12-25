@@ -7,6 +7,8 @@
 #include <QTimer>
 #include <gst/gst.h>
 
+#include "core/MediaElements.h"
+
 // One discrete capture mode a camera advertises (one gst_device_get_caps
 // structure, deduped to the best fps per format+resolution). `mjpeg` =
 // image/jpeg (compressed, fits USB bandwidth at HD); otherwise video/x-raw.
@@ -106,6 +108,8 @@ public:
     const QVector<MediaDevice> &audioInputs() const { return m_audioInputs; }
     const QVector<MediaDevice> &audioOutputs() const { return m_audioOutputs; }
     const QVector<MediaDevice> &videoInputs() const { return m_videoInputs; }
+    // The camera a pipeline is to open: the pick, or the first in the list.
+    talq::media::Camera selectedCamera() const;
     // True once a full device scan has completed. The Settings dialog uses this
     // to AVOID re-running the (expensive, camera-opening) scan on every open —
     // the live hotplug monitor already keeps the lists current, so a re-scan per

@@ -29,6 +29,7 @@
 #include "FarRefSilencePolicy.h"
 #include "WebrtcStatsLogic.h"
 #include "AudioDeviceLog.h"
+#include "MediaElements.h"
 #include "AecDelayEstimator.h"
 #include "AecLeadPolicy.h"
 
@@ -70,7 +71,7 @@ public:
 
     bool start(const QString &stunServer, const QList<TurnServer> &turnServers = {},
                const QString &audioDeviceId = {}, bool withVideo = false,
-               int videoDeviceIndex = 0, bool hd1080 = true);
+               const talq::media::Camera &camera = {}, bool hd1080 = true);
     void stop();
     void setRemoteAnswer(const QString &sdp);
     void addIceCandidate(const QString &candidate, int sdpMLineIndex, const QString &sdpMid);
@@ -110,7 +111,7 @@ public:
         return sum > 0 ? sum : m_initBitrate;
     }
 
-    void enableCamera(int deviceIndex, bool hd1080 = true);
+    void enableCamera(const talq::media::Camera &camera, bool hd1080 = true);
     void disableCamera();
     // #130 part 2 -- a publisher built while an incoming call rang has used up the
     // 5 s of black video start() begins with before anything was sent. Re-open the
@@ -355,7 +356,7 @@ private:
     std::shared_ptr<char> m_aliveToken = std::make_shared<char>();
 
     void cleanup();
-    bool buildCameraChain(int deviceIndex, bool hd1080);
+    bool buildCameraChain(const talq::media::Camera &camera, bool hd1080);
     void reArmCameraSource();   // 0.52.13 — stall recovery: NULL→PLAYING the MF source
     QByteArray framerateCapsFrag() const;   // range when m_fpsAdaptActive, else fixed 30/1
 

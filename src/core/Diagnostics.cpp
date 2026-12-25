@@ -1,6 +1,7 @@
 #include "core/Diagnostics.h"
 #include "core/MediaElements.h"
 #include "core/TalqLog.h"
+#include "core/VideoEncoderLadder.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -16,6 +17,8 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dxgi.h>
+#else
+#include "platform/linux/GpuInfo.h"
 #endif
 
 namespace {
@@ -145,7 +148,9 @@ QString collectSystemDiagnostics()
          "  are listed, full-display sharing can fail (DXGI_ERROR_UNSUPPORTED)\n"
          "  unless TalQ runs on the GPU driving the display.\n";
 #else
-    s << "  (not enumerated on this platform)\n";
+    const auto cards = talq::gpu::cards();
+    for (const talq::gpu::Card &c : cards) s << "  " << c.name << "  (" << c.id << ", driver " << c.driver << ")\n";
+    if (cards.isEmpty()) s << "  (none)\n";
 #endif
     s << "\n";
 
@@ -162,10 +167,12 @@ QString collectSystemDiagnostics()
     const char *els[] = {
         "webrtcdsp", "webrtcechoprobe", "audiomixer", "audiotestsrc",
         talq::media::kMicrophoneFactories[0], talq::media::kSpeakerFactories[0], "webrtcsrc", "webrtcbin",
-        "opusenc", "rtph264pay", "nvh264enc", "qsvh264enc", "x264enc", "vp8enc",
+        "opusenc", "rtph264pay", "vp8enc",
         "appsrc", "appsink",
     };
     for (const char *e : els) gstElement(s, e);
+    for (const char *const *e = kH264EncoderLadder; *e; ++e) gstElement(s, *e);
+    for (const char *const *e = talq::media::kCameraFactories; *e; ++e) gstElement(s, *e);
     s << "\n";
 
     s << "[Call settings]\n";
@@ -237,6 +244,8 @@ QStringList gpuAdapterNames()
     }
     factory->Release();
     FreeLibrary(h);
+#else
+    for (const talq::gpu::Card &c : talq::gpu::cards()) out << c.name;
 #endif
     return out;
 }

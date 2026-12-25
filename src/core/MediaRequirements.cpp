@@ -41,8 +41,9 @@ QStringList missingMediaComponents()
 #else
         { "microphone capture",   {"pulsesrc","autoaudiosrc"} },
         { "speaker output",       {"pulsesink","autoaudiosink"} },
-        { "H.264 encoder",        {"x264enc"} },
-        { "H.264 decoder",        {"avdec_h264","openh264dec"} },
+        { "camera capture",       {"v4l2src","pipewiresrc"} },
+        { "H.264 encoder",        {"x264enc","vah264enc","vah264lpenc","v4l2h264enc","nvh264enc"} },
+        { "H.264 decoder",        {"avdec_h264","openh264dec","vah264dec","v4l2h264dec","v4l2slh264dec","nvh264dec"} },
 #endif
         { "VP8/VP9 decoder",      {"vp8dec","vp9dec"} },
     };

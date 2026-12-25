@@ -2,8 +2,8 @@
 
 // Shared WebRTC video-encoder selection for the publisher pipelines
 // (camera = PublishPipeline, screen = ScreenSharePipeline). One place so
-// the two paths never diverge: prefer HARDWARE H264 (NVIDIA NVENC → Intel
-// QuickSync → MediaFoundation), then software x264, then software VP8 as
+// the two paths never diverge: prefer HARDWARE H264 (the ladder of
+// VideoEncoderLadder.h), then software x264, then software VP8 as
 // a last resort so a call still works on a box with no H264 encoder.
 // All configured for low-latency realtime CBR. The `screen` flag tunes
 // GOP for mostly-static screen content. For H264 it also creates the
@@ -18,8 +18,12 @@
 #include <QString>
 #include <QDebug>
 #include <atomic>
+#include <cstring>
+#include <initializer_list>
+#include <utility>
 #include <gst/gst.h>
 #include "HwEncoderProbe.h"   // #74 — cached out-of-process HW-encoder probe
+#include "VideoEncoderLadder.h"
 
 // Runtime latch: "NVENC can't open a session on THIS machine." Some 2-GPU
 // (Optimus) laptops register nvh264enc, but the process — pinned to the Intel
@@ -158,6 +162,17 @@ inline void talqDemoteHwVideoDecoders()
             gst_object_unref(f);
         }
     }
+#ifndef Q_OS_WIN
+    // VA-API and V4L2 decoders carry the device in their names when there are several, so go by kind.
+    GList *all = gst_element_factory_list_get_elements(
+        GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO, GST_RANK_MARGINAL);
+    for (GList *l = all; l; l = l->next) {
+        const char *klass = gst_element_factory_get_metadata(GST_ELEMENT_FACTORY(l->data), GST_ELEMENT_METADATA_KLASS);
+        if (klass && strstr(klass, "Hardware"))
+            gst_plugin_feature_set_rank(GST_PLUGIN_FEATURE(l->data), GST_RANK_NONE);
+    }
+    gst_plugin_feature_list_free(all);
+#endif
     qWarning() << "VideoDecoder: demoted hardware H264/VP8 decoders -> software";
 }
 
@@ -173,6 +188,58 @@ static constexpr int kTwccExtId = 5;
 static constexpr char kTwccUri[] =
     "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
 
+#ifndef Q_OS_WIN
+// V4L2 encoders have no properties for these: they are controls of the driver, set by name and all at
+// once. A control the driver does not have is skipped with a warning in GStreamer's log.
+inline bool isV4l2Encoder(GstElement *enc)
+{
+    return enc && g_object_class_find_property(G_OBJECT_GET_CLASS(enc), "extra-controls");
+}
+
+inline void setV4l2EncoderControls(GstElement *enc, std::initializer_list<std::pair<const char *, int>> controls)
+{
+    GstStructure *s = nullptr;
+    g_object_get(enc, "extra-controls", &s, nullptr);
+    if (!s) s = gst_structure_new_empty("controls");
+    for (const auto &[name, value] : controls) gst_structure_set(s, name, G_TYPE_INT, value, nullptr);
+    g_object_set(enc, "extra-controls", s, nullptr);   // an open encoder takes them at once
+    gst_structure_free(s);
+}
+#endif
+
+// What the encoder is held to: Constrained Baseline, the profile the official client uses. New caps.
+inline GstCaps *webrtcH264EncoderCaps(GstElement *enc, int width, int height)
+{
+    GstCaps *caps = gst_caps_from_string("video/x-h264,profile=constrained-baseline");
+#ifndef Q_OS_WIN
+    // The Raspberry Pi's encoder starts at a level too low for its picture unless it is told one.
+    if (isV4l2Encoder(enc))
+        gst_caps_set_simple(caps, "level", G_TYPE_STRING, width * height > 1920 * 1088 ? "5.1" : "4", nullptr);
+#else
+    Q_UNUSED(enc) Q_UNUSED(width) Q_UNUSED(height)
+#endif
+    return caps;
+}
+
+// Frames from one keyframe to the next, for encoders that name it differently. Returns the name it
+// went by, or nullptr when the encoder has none.
+inline const char *setWebrtcVideoEncoderGop(GstElement *enc, int frames)
+{
+    GObjectClass *k = G_OBJECT_GET_CLASS(enc);
+    for (const char *prop : { "key-int-max", "gop-size" })
+        if (g_object_class_find_property(k, prop)) {
+            g_object_set(enc, prop, (gint)frames, nullptr);
+            return prop;
+        }
+#ifndef Q_OS_WIN
+    if (isV4l2Encoder(enc)) {
+        setV4l2EncoderControls(enc, { { "video_gop_size", frames }, { "h264_i_frame_period", frames } });
+        return "extra-controls";
+    }
+#endif
+    return nullptr;
+}
+
 // Live bitrate update driven by rtpgccbwe's estimate. `bps` is bits/s.
 // H264 encoders (nv/qsv/mf/x264) take `bitrate` in kbit/s; vp8enc takes
 // `target-bitrate` in bit/s. Property presence is probed so this is safe
@@ -186,6 +253,19 @@ inline void setWebrtcVideoEncoderBitrate(GstElement *enc, bool h264, guint bps)
     };
     if (h264) {
         const guint kbps = (bps / 1000) ? (bps / 1000) : 1u;
+#ifndef Q_OS_WIN
+        if (isV4l2Encoder(enc)) {
+            setV4l2EncoderControls(enc, { { "video_bitrate", int(bps) } });
+            return;
+        }
+        // A VA-API encoder closes and reopens for a new bitrate and starts over with a keyframe, so
+        // following every small step of the estimate would send mostly keyframes.
+        if (has("bitrate") && g_str_has_prefix(GST_OBJECT_NAME(gst_element_get_factory(enc)), "va")) {
+            guint now = 0;
+            g_object_get(enc, "bitrate", &now, nullptr);
+            if (now && (now > kbps ? now - kbps : kbps - now) * 100 < now * 15) return;
+        }
+#endif
         if (has("bitrate")) g_object_set(enc, "bitrate", kbps, nullptr);
     } else if (has("target-bitrate")) {
         g_object_set(enc, "target-bitrate", (gint)bps, nullptr);
@@ -223,8 +303,7 @@ inline GstElement *makeWebrtcVideoEncoder(bool screen, int bitrateBps,
     // to the same burst-loss-on-subscribe condition.
     const guint gop  = screen ? 120u : 30u;
 
-    const char *order[] = { "nvh264enc", "qsvh264enc", "mfh264enc",
-                            "x264enc", nullptr };
+    const char *const *order = kH264EncoderLadder;
     // Camera = CBR (stable rate for continuous motion video). Screen =
     // VBR: mostly-static content costs almost nothing, and the encoder
     // bursts up to the peak only for detail/motion/scrolling. `kbps` is
@@ -329,6 +408,41 @@ inline GstElement *makeWebrtcVideoEncoder(bool screen, int bitrateBps,
                 // remains best-effort (setIfExists above) but is no longer a
                 // reason to abandon hardware encoding.
             }
+#ifndef Q_OS_WIN
+        } else if (g_str_has_prefix(order[i], "va")) {
+            setArg(enc, "rate-control", rc);
+            // The modes on offer are the driver's. One that cannot hold a bitrate is no use to a call
+            // on a real connection: Intel's low-power encoder without its firmware offers only CQP.
+            gchar *mode = nullptr;
+            GParamSpec *p = g_object_class_find_property(G_OBJECT_GET_CLASS(enc), "rate-control");
+            if (p && G_IS_PARAM_SPEC_ENUM(p)) {
+                gint value = 0;
+                g_object_get(enc, "rate-control", &value, nullptr);
+                if (GEnumValue *v = g_enum_get_value(G_PARAM_SPEC_ENUM(p)->enum_class, value))
+                    mode = g_strdup(v->value_nick);
+            }
+            const bool holdsRate = !g_strcmp0(mode, "cbr") || !g_strcmp0(mode, "vbr");
+            if (!holdsRate)
+                qWarning() << "VideoEncoder:" << order[i] << "cannot hold a bitrate here (rate control"
+                           << (mode ? mode : "unknown") << ")";
+            g_free(mode);
+            if (!holdsRate) { gst_object_unref(enc); continue; }
+            setIfExists(enc, "bitrate", avgKbps);        /* kbit/s */
+            // Variable: the peak is bitrate * 100 / target-percentage.
+            setIfExists(enc, "target-percentage", screen ? 50u : 100u);
+            setIfExists(enc, "key-int-max", gop);
+            setIfExists(enc, "b-frames", 0u);
+            setIfExists(enc, "ref-frames", 1u);
+            setIfExists(enc, "target-usage", screen ? 2u : 4u);   // 1 best .. 7 fastest
+        } else if (!g_strcmp0(order[i], "v4l2h264enc")) {
+            setV4l2EncoderControls(enc, {
+                { "video_bitrate_mode", screen ? 0 : 1 },          // variable / constant
+                { "video_bitrate", int(avgKbps) * 1000 },
+                { "video_gop_size", int(gop) },
+                { "h264_i_frame_period", int(gop) },               // the Raspberry Pi's name for it
+                { "repeat_sequence_header", 1 },
+            });
+#endif
         } else { /* x264enc — software fallback */
             // 0.41.0-beta — psy-tune is the single biggest visible-quality
             // delta at the same bitrate. `film` (= --psy-rd 1.0:0.15) gives

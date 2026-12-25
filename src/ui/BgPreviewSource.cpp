@@ -30,7 +30,7 @@ BgPreviewSource::~BgPreviewSource()
     stop();
 }
 
-bool BgPreviewSource::start()
+bool BgPreviewSource::start(const talq::media::Camera &camera)
 {
     if (m_running) return true;
 
@@ -40,12 +40,7 @@ bool BgPreviewSource::start()
         return false;
     }
 
-    // Camera source - mirror PublishPipeline's preference: mfvideosrc
-    // first (modern Media Foundation, low CPU), ksvideosrc fallback
-    // for older Windows installs.
-    m_source = gst_element_factory_make("mfvideosrc", "preview-cam");
-    if (!m_source)
-        m_source = gst_element_factory_make("ksvideosrc", "preview-cam");
+    m_source = talq::media::makeCamera("preview-cam", camera);
     if (!m_source) {
         emit unavailable(QStringLiteral("No camera source factory available"));
         stop();

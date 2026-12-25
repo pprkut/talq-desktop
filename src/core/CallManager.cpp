@@ -612,19 +612,19 @@ CallManager::CallManager(ApiClient *api, SignalingClient *signaling, MediaDevice
         if (m_publishPipeline->isCameraOn() && m_cameraGraceRetries > 0) return; // grace-retry already in flight
         qWarning() << "CallManager: camera intended ON but no self-frame after grace "
                       "— forcing a disable->enable to recover a wedged/stale camera (#81)";
-        const int deviceIndex = videoDeviceIndex();
+        const talq::media::Camera camera = selectedCamera();
         const bool hd1080 = preferHd1080();
         // disable then delayed enable — mirror the grace-retry ordering so an
         // async NULL can't overtake the sync PLAYING and park the device.
         QTimer::singleShot(0, this, [this]() {
             if (m_publishPipeline) m_publishPipeline->disableCamera();
         });
-        QTimer::singleShot(300, this, [this, deviceIndex, hd1080]() {
+        QTimer::singleShot(300, this, [this, camera, hd1080]() {
             if (!m_publishPipeline || !m_cameraOn) return;
             if (m_state == Idle || m_state == Ending) return;
             if (m_publishPipeline->isCameraOn()) return;   // already back up
             qInfo() << "CallManager: camera intent-watchdog — re-attempting enableCamera (#81)";
-            m_publishPipeline->enableCamera(deviceIndex, hd1080);
+            m_publishPipeline->enableCamera(camera, hd1080);
         });
     });
 
@@ -1762,6 +1762,17 @@ void CallManager::checkGStreamerPlugins()
     } else if (dxvaH264) {
         m_gpuAccelStatus = "DXVA (H264 only)";
         gst_object_unref(dxvaH264);
+#ifndef Q_OS_WIN
+    } else if (GstElementFactory *va = gst_element_factory_find("vah264dec")) {
+        m_gpuAccelStatus = "VA-API";
+        gst_object_unref(va);
+    } else if (GstElementFactory *stateful = gst_element_factory_find("v4l2h264dec")) {
+        m_gpuAccelStatus = "V4L2";
+        gst_object_unref(stateful);
+    } else if (GstElementFactory *stateless = gst_element_factory_find("v4l2slh264dec")) {
+        m_gpuAccelStatus = "V4L2";
+        gst_object_unref(stateless);
+#endif
     } else {
         m_gpuAccelStatus = "Software only";
     }
@@ -1822,7 +1833,8 @@ void CallManager::detectGpuClass()
     // field case: a box whose HW encoder is present but actually running on
     // software — the old bare-factory check mislabelled it Capable/WeakIgpu.
     bool hwEnc = false;
-    for (const char *e : { "nvh264enc", "qsvh264enc", "mfh264enc" }) {
+    for (const char *e : kH264EncoderLadder) {
+        if (!e || !g_strcmp0(e, kSoftwareH264Encoder)) break;
         GstElementFactory *f = gst_element_factory_find(e);
         if (!f) continue;
         gst_object_unref(f);
@@ -2340,7 +2352,7 @@ void CallManager::setState(CallState newState)
         // publish pipeline starts (see joinCallOnServer). This re-checks in
         // case it wasn't on yet; isCameraOn() prevents a double-enable.
         if (m_cameraOn && m_publishPipeline && !m_publishPipeline->isCameraOn()) {
-            m_publishPipeline->enableCamera(videoDeviceIndex(), preferHd1080());
+            m_publishPipeline->enableCamera(selectedCamera(), preferHd1080());
             m_localVideoProvider = m_publishPipeline->localVideoProvider();
             emit localVideoProviderChanged();
         }
@@ -2921,7 +2933,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
         m_publishPipeline->disableCamera();
         QTimer::singleShot(150, this, [this]() {
             if (!m_publishPipeline) return;
-            m_publishPipeline->enableCamera(videoDeviceIndex(), preferHd1080());
+            m_publishPipeline->enableCamera(selectedCamera(), preferHd1080());
         });
     });
 
@@ -3100,7 +3112,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
         if (neverStreamed && m_cameraOn
             && m_cameraGraceRetries < kCameraGraceMaxRetries) {
             ++m_cameraGraceRetries;
-            const int deviceIndex = videoDeviceIndex();
+            const talq::media::Camera camera = selectedCamera();
             const bool hd1080 = preferHd1080();
             qInfo() << "CallManager: camera first-enable failed (" << reason
                      << ") — grace retry" << m_cameraGraceRetries << "of"
@@ -3114,7 +3126,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
                 if (m_publishPipeline) m_publishPipeline->disableCamera();
             });
             QTimer::singleShot(kCameraGraceRetryDelayMs, this,
-                    [this, deviceIndex, hd1080]() {
+                    [this, camera, hd1080]() {
                 // The call may have ended, or the user may have toggled the
                 // camera off, while the retry was pending -- both must be
                 // respected rather than clobbered by a stale retry.
@@ -3122,7 +3134,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
                 if (m_state == Idle || m_state == Ending) return;
                 if (m_publishPipeline->isCameraOn()) return;   // already back up
                 qInfo() << "CallManager: camera grace-retry — re-attempting enableCamera";
-                m_publishPipeline->enableCamera(deviceIndex, hd1080);
+                m_publishPipeline->enableCamera(camera, hd1080);
             });
             return;   // don't surface the hard error yet -- give it a chance
         }
@@ -3250,7 +3262,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
     m_liveCameraKey = selectedCameraKey();
     m_liveCameraOpened = m_cameraOn && !ringPrebuild;   // #130 part 2: a ring build opens no camera
     if (!m_publishPipeline->start(m_stunServer, effectiveTurnServers(),
-        m_liveMicId, m_withVideo, videoDeviceIndex(), preferHd1080())) {
+        m_liveMicId, m_withVideo, selectedCamera(), preferHd1080())) {
         qWarning() << "CallManager: failed to start publish pipeline";
         m_micUnavailable = micWasUnavailable;   // the build told us nothing about the mic
         return false;
@@ -3289,7 +3301,7 @@ bool CallManager::buildAndStartPublisher(bool ringPrebuild)
     // (Media Foundation opens it once) and m_cameraOn is still the last call's.
     if (!ringPrebuild && m_cameraOn && m_publishPipeline && !m_publishPipeline->isCameraOn()) {
         qDebug() << "CallManager: enabling camera immediately (video call)";
-        m_publishPipeline->enableCamera(videoDeviceIndex(), preferHd1080());
+        m_publishPipeline->enableCamera(selectedCamera(), preferHd1080());
         m_localVideoProvider = m_publishPipeline->localVideoProvider();
         emit localVideoProviderChanged();
     }
@@ -4433,7 +4445,7 @@ void CallManager::applyCameraState() {
     if (m_state != Active && m_state != Connecting && m_state != Reconnecting) return;
     if (m_publishPipeline) {
         if (m_cameraOn) {
-            m_publishPipeline->enableCamera(videoDeviceIndex(), preferHd1080());
+            m_publishPipeline->enableCamera(selectedCamera(), preferHd1080());
             m_localVideoProvider = m_publishPipeline->localVideoProvider();
             m_cameraIntentTimer.start();   // #81 -- watch for a silent no-frame enable
         } else {
@@ -6154,6 +6166,11 @@ int CallManager::videoDeviceIndex() const
     return m_deviceManager ? qMax(0, m_deviceManager->selectedVideoInput()) : 0;
 }
 
+talq::media::Camera CallManager::selectedCamera() const
+{
+    return m_deviceManager ? m_deviceManager->selectedCamera() : talq::media::Camera{};
+}
+
 bool CallManager::preferHd1080() const
 {
     return QSettings().value("video/resolution", 0).toInt() == 0;
@@ -6911,7 +6928,7 @@ void CallManager::adoptRingPrebuild()
         m_liveCameraKey = selectedCameraKey();
         m_liveCameraOpened = true;
         qInfo() << "CallManager: ring pre-build -- turning the camera on now that the ring preview let it go";
-        m_publishPipeline->enableCamera(videoDeviceIndex(), preferHd1080());
+        m_publishPipeline->enableCamera(selectedCamera(), preferHd1080());
         m_localVideoProvider = m_publishPipeline->localVideoProvider();
     } else {
         // Audio only: the 5 s of black video a fresh publisher starts with ran out

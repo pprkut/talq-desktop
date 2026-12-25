@@ -199,7 +199,7 @@ QByteArray PublishPipeline::framerateCapsFrag() const
 
 bool PublishPipeline::start(const QString &stunServer, const QList<TurnServer> &turnServers,
                            const QString &audioDeviceId, bool withVideo,
-                           int videoDeviceIndex, bool hd1080)
+                           const talq::media::Camera &camera, bool hd1080)
 {
     if (m_running) return false;
     m_vidq = std::make_shared<VidqCell>();
@@ -1212,8 +1212,7 @@ bool PublishPipeline::start(const QString &stunServer, const QList<TurnServer> &
             L.profileCaps = gst_element_factory_make(
                 "capsfilter", ("pub-profilecaps-" + tag).toUtf8().constData());
             if (L.profileCaps) {
-                GstCaps *pc = gst_caps_from_string(
-                    "video/x-h264,profile=constrained-baseline");
+                GstCaps *pc = webrtcH264EncoderCaps(L.encoder, L.targetW, L.targetH);
                 g_object_set(L.profileCaps, "caps", pc, nullptr);
                 gst_caps_unref(pc);
             }
@@ -2255,13 +2254,13 @@ void PublishPipeline::failMicSwitch(const QString &reason)
     emit micSwitchFailed(reason);
 }
 
-bool PublishPipeline::buildCameraChain(int deviceIndex, bool hd1080)
+bool PublishPipeline::buildCameraChain(const talq::media::Camera &camera, bool hd1080)
 {
     if (!m_pipeline || !m_funnel) return false;
 
-    qDebug() << "PublishPipeline::buildCameraChain() — device" << deviceIndex << (hd1080 ? "1080p" : "720p");
+    qDebug() << "PublishPipeline::buildCameraChain() — device" << camera.index << camera.id << (hd1080 ? "1080p" : "720p");
 
-    // --- Camera source: mfvideosrc preferred, ksvideosrc fallback ---
+    // --- Camera source: whatever MediaElements names for this system ---
     // TALQ_PUB_TESTSRC (test/CI only — UNSET in production, where this
     // path is byte-identical to before): publish a synthetic high-motion
     // 720p feed through the REAL encoder + rtpgccbwe chain so
@@ -2292,21 +2291,15 @@ bool PublishPipeline::buildCameraChain(int deviceIndex, bool hd1080)
         qDebug() << "PublishPipeline: TEST source (videotestsrc snow 160x90, upscaled) — "
                     "#111 harness mode";
     } else {
-        m_cameraSrc = gst_element_factory_make("mfvideosrc", nullptr);
-        if (m_cameraSrc) {
-            qDebug() << "PublishPipeline: camera source: mfvideosrc";
-        } else {
-            m_cameraSrc = gst_element_factory_make("ksvideosrc", nullptr);
-            if (m_cameraSrc)
-                qDebug() << "PublishPipeline: camera source: ksvideosrc (fallback)";
-        }
+        m_cameraSrc = talq::media::makeCamera(nullptr, camera);
+        if (m_cameraSrc)
+            qDebug() << "PublishPipeline: camera source:"
+                     << GST_OBJECT_NAME(gst_element_get_factory(m_cameraSrc));
     }
     if (!m_cameraSrc) {
         qWarning() << "PublishPipeline: no camera capture plugin available";
         return false;
     }
-    if (!kPubTestSrc)
-        g_object_set(m_cameraSrc, "device-index", deviceIndex, nullptr);
 
     // Create camera branch elements
     m_camSrcCaps      = gst_element_factory_make("capsfilter", "cam-src-caps");
@@ -2614,13 +2607,13 @@ bool PublishPipeline::buildCameraChain(int deviceIndex, bool hd1080)
     return true;
 }
 
-void PublishPipeline::enableCamera(int deviceIndex, bool hd1080)
+void PublishPipeline::enableCamera(const talq::media::Camera &camera, bool hd1080)
 {
     if (m_cameraEnabled || !m_pipeline) return;
 
     // 1. Build camera chain if not yet built (links cameraValve → funnel permanently)
     if (!m_cameraSrc) {
-        if (!buildCameraChain(deviceIndex, hd1080)) {
+        if (!buildCameraChain(camera, hd1080)) {
             emit cameraError("No camera available");
             return;
         }
@@ -4509,6 +4502,10 @@ void PublishPipeline::pollBus()
                     // 2nd failure (QSV also dead) → force software x264, which
                     // always works. Persisted by CallManager so it sticks.
                     bool latched = false;
+#ifndef Q_OS_WIN
+                    // Here it is known which encoder it was; skipping NVENC would not avoid another.
+                    if (m_encoderFactory != QLatin1String("nvh264enc")) talqAvoidNvenc().store(true);
+#endif
                     if (!talqAvoidNvenc().load()) {
                         talqAvoidNvenc().store(true); latched = true;
                     } else if (!talqForceSoftwareVideo().load()) {

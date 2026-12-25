@@ -57,8 +57,8 @@ inline const char *firstViableVideoEncoder()
 {
     const bool forceX264 = qEnvironmentVariableIsSet("TALQ_TEST_X264")
                            || talqForceSoftwareVideo().load();
-    static const char *const order[] = { "nvh264enc", "qsvh264enc", "mfh264enc", "x264enc" };
-    for (const char *name : order) {
+    for (const char *name : kH264EncoderLadder) {
+        if (!name) break;
         if (forceX264 && g_strcmp0(name, "x264enc") != 0) continue;
         if (!g_strcmp0(name, "nvh264enc") && talqAvoidNvenc().load()) continue;
         if (talqHwEncoderProbeExcludes(name)) continue;
@@ -124,7 +124,7 @@ inline void warmCallPluginsNow()
     };
     for (int i = 0; publishFactories[i]; ++i) warm(publishFactories[i]);
     warm(firstViableVideoEncoder());
-    warm("mfvideosrc");
+    warm(media::kCameraFactories[0]);
 
     const char *const subscribeFactories[] = {
         "webrtcsrc", "decodebin3", "rtph264depay", "opusdec", media::kSpeakerFactories[0], nullptr
