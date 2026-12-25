@@ -70,6 +70,10 @@ GstElement *makeCamera(const char *name, const Camera &camera);
 // stays the same when cameras are plugged in another order, or "pipewire:<node>". Empty when TalQ
 // cannot use it: no picture formats it knows, or only the infrared sensor of a face login.
 QByteArray cameraId(GstDevice *device);
+
+// pipewiresrc stamps its pictures with the time since the computer started, not since the pipeline
+// did, so the other side could not match them with the sound. This stamps them as they arrive.
+void stampOnArrival(GstElement *pipewiresrc);
 #endif
 
 } // namespace talq::media

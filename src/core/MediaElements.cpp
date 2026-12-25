@@ -227,6 +227,21 @@ bool isOnDevice(GstElement *e, const QByteArray &id)
     return false;
 }
 
+void stampOnArrival(GstElement *pipewiresrc)
+{
+    GstPad *pad = gst_element_get_static_pad(pipewiresrc, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, [](GstPad *p, GstPadProbeInfo *info, gpointer) {
+        GstElement *element = gst_pad_get_parent_element(p);
+        GstBuffer *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
+        GST_BUFFER_PTS(buffer) = element ? gst_element_get_current_running_time(element) : GST_CLOCK_TIME_NONE;
+        GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
+        GST_PAD_PROBE_INFO_DATA(info) = buffer;
+        if (element) gst_object_unref(element);
+        return GST_PAD_PROBE_OK;
+    }, nullptr, nullptr);
+    gst_object_unref(pad);
+}
+
 GstElement *makeCamera(const char *name, const Camera &camera)
 {
     if (camera.id.startsWith(kPipeWireCamera)) {
@@ -240,6 +255,7 @@ GstElement *makeCamera(const char *name, const Camera &camera)
         g_object_set(e, "target-object", camera.id.constData() + qstrlen(kPipeWireCamera),
                      "client-name", "TalQ", "stream-properties", props, nullptr);
         gst_structure_free(props);
+        stampOnArrival(e);
         return e;
     }
     // Without a camera in the list v4l2src tries /dev/video0 and says what is wrong with it.
