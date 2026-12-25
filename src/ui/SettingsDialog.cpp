@@ -709,11 +709,13 @@ void SettingsDialog::buildCamera()
     // lengthens its exposure and drops its frame rate (measured: ~8 fps against
     // ~19 fps with it off). Kept per camera; filled in populateCameraQualityCombo.
     // Applies to a running call at once (CallManager listens).
+#ifdef Q_OS_WIN   // CameraExposurePriority does nothing elsewhere
     m_keepFullFpsCheck = new Switch;
     connect(m_keepFullFpsCheck, &QCheckBox::toggled, this, [this](bool on) {
         m_deviceManager->setKeepFullFpsInDimLight(on);
     });
     camera->add(tr("Smooth picture in dim light"), tr("The camera does not slow down to brighten a dark room. The picture may be darker."), m_keepFullFpsCheck, tr("fps frame rate"));
+#endif
 
 }
 
@@ -1436,7 +1438,11 @@ void SettingsDialog::syncBgPreview()
     m_bgPreviewLabel->show();
     if (!m_bgPreviewSource->isRunning()) {
         m_bgPreviewLabel->setText(tr("Starting camera preview…"));
+#ifdef Q_OS_WIN
         m_bgPreviewSource->start();
+#else
+        m_bgPreviewSource->start(m_deviceManager ? m_deviceManager->selectedCamera() : talq::media::Camera{});
+#endif
     }
 }
 

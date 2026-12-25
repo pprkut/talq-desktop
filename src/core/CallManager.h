@@ -607,6 +607,7 @@ private:
     void startRingtone();
     void stopRingtone();
     int videoDeviceIndex() const;
+    talq::media::Camera selectedCamera() const;   // the same camera, as a pipeline takes it
     // Turns the camera's auto-exposure priority off when Settings > Camera >
     // "Keep full frame rate in dim light" is on (CameraExposurePriority.h).
     void applyKeepFullFpsInDimLight(const char *why);

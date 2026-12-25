@@ -342,6 +342,18 @@ static void enumerateDevicesImpl(QVector<MediaDevice> &aIn,
             aOut.append(md);
         } else if (deviceClass.contains("Source") && deviceClass.contains("Video")) {
             md.type = "video-input";
+#ifndef Q_OS_WIN
+            md.id = QString::fromUtf8(talq::media::cameraId(dev));
+            const bool listed = std::any_of(vid.cbegin(), vid.cend(),
+                                            [&](const MediaDevice &v) { return v.id == md.id; });
+            if (!md.id.isEmpty() && !listed) {
+                md.modes = parseCameraModes(dev);
+                vid.append(md);
+            }
+            qInfo().nospace().noquote() << "MediaDeviceManager: video '" << md.name << "' "
+                << (md.id.isEmpty() ? QStringLiteral("not usable, caps ") + capsSummary(dev) : md.id)
+                << " modes=" << md.modes.size() << (listed ? " (listed already)" : "");
+#else
             md.modes = parseCameraModes(dev);
             // Persistent per-device modes cache. GstDeviceMonitor on Windows
             // is non-deterministic across runs and especially after camera
@@ -394,6 +406,7 @@ static void enumerateDevicesImpl(QVector<MediaDevice> &aIn,
                 << (md.modes.isEmpty()
                       ? QStringLiteral(" RAWCAPS=") + capsSummary(dev)
                       : QString());
+#endif
         }
 
         g_free(name);
@@ -547,6 +560,14 @@ QVector<CameraMode> MediaDeviceManager::cameraModes(int videoIdx) const
     if (videoIdx >= 0 && videoIdx < m_videoInputs.size())
         return m_videoInputs[videoIdx].modes;
     return {};
+}
+
+talq::media::Camera MediaDeviceManager::selectedCamera() const
+{
+    talq::media::Camera c;
+    c.index = qMax(0, m_selectedVideo);
+    if (c.index < m_videoInputs.size()) c.id = m_videoInputs[c.index].id.toUtf8();
+    return c;
 }
 
 CameraMode MediaDeviceManager::autoCameraMode(int videoIdx) const

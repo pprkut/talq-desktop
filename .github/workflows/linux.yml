@@ -52,3 +52,38 @@ jobs:
             dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
           export GST_PLUGIN_PATH=$PWD/gst-plugins
           ctest --test-dir build --output-on-failure -j3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-test
+          path: |
+            build/talq-call-loopback
+            gst-plugins
+            tests/linux/sound-session.sh
+            scripts/linux
+          retention-days: 1
+
+  # A call with a camera of the kernel's: its test camera, which only the machine itself can load.
+  camera:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: call-test
+
+      - name: Load the kernel's test camera
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+          sudo modprobe vivid n_devs=1 node_types=0x1
+          ls -l /dev/video*
+
+      - name: Call with it
+        run: |
+          chmod +x build/talq-call-loopback tests/linux/sound-session.sh
+          docker run --rm --device /dev/video0 -v "$PWD:/t" -w /t -e DEBIAN_FRONTEND=noninteractive ubuntu:26.04 bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends $(cat scripts/linux/*-deps-ubuntu.txt | sed "s/#.*//") \
+              dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
+            GST_PLUGIN_PATH=$PWD/gst-plugins tests/linux/sound-session.sh build/talq-call-loopback kernel-camera'

@@ -2,6 +2,7 @@
 // for the design and the fail-open contract.
 
 #include "HwEncoderProbe.h"
+#include "VideoEncoderLadder.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -24,6 +25,8 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dxgi.h>
+#else
+#include "platform/linux/GpuInfo.h"
 #endif
 
 namespace {
@@ -43,16 +46,14 @@ constexpr char kKeyEpoch[]     = "Video/hwProbeEpoch";    // diagnostics
 constexpr char kKeySummary[]   = "Video/hwProbeSummary";  // diagnostics
 constexpr char kKeyEnabled[]   = "Video/hwEncoderProbeEnabled";
 
-// The only encoders the probe tests and the only ones the reader may exclude.
-// x264enc / vp8enc (software) are deliberately absent — the software floor is
-// never touched.
-const char *const kCandidates[] = { "nvh264enc", "qsvh264enc", "mfh264enc" };
-
+// The only encoders the probe tests and the only ones the reader may exclude: the
+// hardware ones of the ladder. x264enc / vp8enc (software) are deliberately left
+// out — the software floor is never touched.
 bool isProbeCandidate(const char *f)
 {
     if (!f) return false;
-    for (const char *c : kCandidates)
-        if (!std::strcmp(f, c)) return true;
+    for (const char *c : kH264EncoderLadder)
+        if (c && !std::strcmp(f, c)) return std::strcmp(f, kSoftwareH264Encoder) != 0;
     return false;
 }
 
@@ -113,7 +114,7 @@ QString computeGpuSignatureRaw()
     factory->Release();
     return sig;
 #else
-    return QString();
+    return talq::gpu::signature();
 #endif
 }
 
@@ -189,11 +190,15 @@ void persistProbeResult()
 // (still fail-open, but useless). Must run before gst_init.
 void setGstPluginPathFromExe(const char *argv0)
 {
+#ifndef Q_OS_WIN
+    Q_UNUSED(argv0)   // the parent's environment, which has the paths, is inherited
+#else
     std::string exePath(argv0 ? argv0 : "");
     const auto slash = exePath.find_last_of("\\/");
     const std::string dir = (slash != std::string::npos) ? exePath.substr(0, slash) : ".";
     qputenv("GST_PLUGIN_PATH",    QByteArray::fromStdString(dir + "/gst-plugins"));
     qputenv("GST_PLUGIN_SCANNER", QByteArray::fromStdString(dir + "/gst-plugin-scanner.exe"));
+#endif
 }
 
 // Drive a pipeline to PLAYING with a bounded wait. Returns true only if it
@@ -258,8 +263,10 @@ void probeAndRecord(const char *factory, ProbeAccumulator &acc)
     gchar *desc = g_strdup_printf(
         "videotestsrc is-live=false num-buffers=30 ! "
         "video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! "
-        "videoconvert ! %s ! fakesink sync=false",
-        factory);
+        "videoconvert ! %s ! %sfakesink sync=false",
+        factory,
+        // As a call has it: see webrtcH264EncoderCaps().
+        !std::strcmp(factory, "v4l2h264enc") ? "video/x-h264,level=(string)4 ! " : "");
     // 7s ≫ a healthy encoder preroll; a hardware encoder that would stall the
     // live call for 30-60s never reaches PLAYING within it, so the timeout marks
     // it FAILED — which is precisely the encoder we want the live path to avoid.
@@ -347,8 +354,8 @@ int talqRunHwEncoderProbe(int argc, char **argv)
     }).detach();
 
     if (controlPipelineSane()) {
-        for (const char *cand : kCandidates)
-            probeAndRecord(cand, acc);
+        for (const char *cand : kH264EncoderLadder)
+            if (isProbeCandidate(cand)) probeAndRecord(cand, acc);
     } else {
         QMutexLocker lk(&acc.mtx);
         acc.envSane = false;   // record NOTHING as failed → live path keeps full ladder
