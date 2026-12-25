@@ -1,4 +1,5 @@
 #include "core/Diagnostics.h"
+#include "core/MediaElements.h"
 #include "core/TalqLog.h"
 
 #include <QDateTime>
@@ -160,7 +161,7 @@ QString collectSystemDiagnostics()
     s << "Version: " << gst_version_string() << "\n";
     const char *els[] = {
         "webrtcdsp", "webrtcechoprobe", "audiomixer", "audiotestsrc",
-        "wasapi2src", "wasapi2sink", "webrtcsrc", "webrtcbin",
+        talq::media::kMicrophoneFactories[0], talq::media::kSpeakerFactories[0], "webrtcsrc", "webrtcbin",
         "opusenc", "rtph264pay", "nvh264enc", "qsvh264enc", "x264enc", "vp8enc",
         "appsrc", "appsink",
     };

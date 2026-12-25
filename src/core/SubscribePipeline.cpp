@@ -1,4 +1,5 @@
 #include "core/SubscribePipeline.h"
+#include "core/MediaElements.h"
 #include "core/MediaProxy.h"
 #include "core/RtcpVideoFirst.h"
 #include "core/TurnList.h"
@@ -27,13 +28,9 @@ static void applyAudioOutput(SubscribePipeline::AudioOutputCell &cell, GstElemen
         std::lock_guard<std::mutex> lk(cell.wantedMx);
         id = cell.wanted;
     }
-    g_object_set(sink, "device", id.isEmpty() ? nullptr : id.constData(), nullptr);
-}
-
-static bool isWasapi2Sink(GstElement *e)
-{
-    GstElementFactory *f = gst_element_get_factory(e);
-    return f && g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(f)), "wasapi2sink") == 0;
+    talq::media::setSpeakerDevice(sink, id);
+    if (!talq::media::isOnDevice(sink, id))
+        qWarning() << "SubscribePipeline: the sound server left the playback where it was, not on" << id;
 }
 
 using RxCellPtr = std::shared_ptr<SubscribePipeline::RxCell>;
@@ -335,7 +332,7 @@ bool SubscribePipeline::setAudioOutputDevice(const QString &deviceId)
         if (m_audioSink) sink = static_cast<GstElement *>(gst_object_ref(m_audioSink));
     }
     if (!sink) return false;
-    const bool live = isWasapi2Sink(sink);
+    const bool live = talq::media::switchesDeviceLive(sink);
     if (live) {
         // Off the Qt thread; the task holds its own refs on the sink and the cell.
         gst_element_call_async(sink,
@@ -592,40 +589,12 @@ void SubscribePipeline::createAudioChain(GstPad *pad)
     GstElement *convert = gst_element_factory_make("audioconvert", nullptr);
     GstElement *resample = gst_element_factory_make("audioresample", nullptr);
 
-    // Try WASAPI2 sink first (best Windows audio), then wasapisink, then autoaudiosink
-    // The wasapi2sink's device is applied once the sink is published (below), so a
-    // setAudioOutputDevice racing this chain cannot be lost; the older sinks keep their
-    // build-time set (they cannot switch live anyway).
-    QByteArray deviceId;
-    {
-        std::lock_guard<std::mutex> lk(m_audioOutput->wantedMx);
-        deviceId = m_audioOutput->wanted;
-    }
-    GstElement *sink = nullptr;
-    sink = gst_element_factory_make("wasapi2sink", nullptr);
+    // The device is applied once the sink is published (below), so a setAudioOutputDevice
+    // racing this chain cannot be lost.
+    GstElement *sink = talq::media::makeSpeaker(nullptr);
     if (sink)
-        qDebug() << "SubscribePipeline: audio sink: wasapi2sink";
-    if (!sink) {
-        sink = gst_element_factory_make("wasapisink", nullptr);
-        if (sink) {
-            qDebug() << "SubscribePipeline: audio sink: wasapisink";
-            g_object_set(sink, "low-latency", FALSE, nullptr);
-            if (!deviceId.isEmpty())
-                g_object_set(sink, "device", deviceId.constData(), nullptr);
-        }
-    }
-    if (!sink) {
-        sink = gst_element_factory_make("directsoundsink", nullptr);
-        if (sink) {
-            qDebug() << "SubscribePipeline: audio sink: directsoundsink";
-            if (!deviceId.isEmpty())
-                g_object_set(sink, "device", deviceId.constData(), nullptr);
-        }
-    }
-    if (!sink) {
-        sink = gst_element_factory_make("autoaudiosink", nullptr);
-        if (sink) qDebug() << "SubscribePipeline: audio sink: autoaudiosink";
-    }
+        qDebug() << "SubscribePipeline: audio sink:"
+                 << gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(gst_element_get_factory(sink)));
 
     if (!depay || !dec || !convert || !resample || !sink) {
         qWarning() << "SubscribePipeline: failed to create audio receive chain";
@@ -673,8 +642,7 @@ void SubscribePipeline::createAudioChain(GstPad *pad)
         if (m_audioSink) gst_object_unref(m_audioSink);
         m_audioSink = static_cast<GstElement *>(gst_object_ref(sink));
     }
-    if (isWasapi2Sink(sink))
-        applyAudioOutput(*m_audioOutput, sink);   // after publishing: reads the newest id
+    applyAudioOutput(*m_audioOutput, sink);   // after publishing: reads the newest id
     gst_element_sync_state_with_parent(depay);
     gst_element_sync_state_with_parent(dec);
     if (haveLoudness) {

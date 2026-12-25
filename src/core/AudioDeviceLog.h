@@ -10,8 +10,8 @@ class QObject;
 
 // "[AUDDEV]" call-log diagnostics: which audio endpoints Windows considers the defaults,
 // and a watch that says when one of them changes. Read-only: nothing here opens a stream
-// or changes a device. Windows only; elsewhere the functions return "n/a" / empty and the
-// watch does not start.
+// or changes a device. Windows and Linux (src/platform/linux/AudioDevices.cpp); elsewhere the
+// functions return "n/a" / empty and the watch does not start.
 //
 // The query functions do COM work against the audio service, which can be slow while a
 // device is arriving or leaving: call them OFF the Qt main thread (GStreamer's pool

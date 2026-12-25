@@ -1,5 +1,6 @@
 #include <vector>
 #include "core/PublishPipeline.h"
+#include "core/MediaElements.h"
 #include "core/MediaProxy.h"
 #include "core/TurnList.h"
 #include "core/IceStats.h"
@@ -495,38 +496,12 @@ bool PublishPipeline::start(const QString &stunServer, const QList<TurnServer> &
         // default (drop the explicit device — the usual culprit is a device id
         // wasapi2src can't resolve into an IMMDevice).
         const bool useSelected = (audioTier == 0) && !audioDeviceId.isEmpty();
-        audiosrc = gst_element_factory_make("wasapi2src", "pub-audiosrc");
-        if (audiosrc) {
-            // AEC reference (buildFarEndTail, "pub-aec-ref", ~line 3208) runs its
-            // wasapi2src with low-latency=TRUE. This capture leg ran at default
-            // buffering, so the two legs were asymmetric — the reference stayed
-            // close to real time while the mic sat behind extra device buffering,
-            // which inflates the capture<->reference delay AEC3 has to model (its
-            // delay search window is finite). Measured overnight in a silent room:
-            // only ~10.9 dB mean cancellation (healthy AEC3 is 30-40 dB) despite a
-            // fully continuous reference (77/82 samples steady at -24.42..-24.43
-            // dB) — ruling out a starved-reference cause and pointing at
-            // delay/convergence instead. low-latency is documented by the plugin
-            // itself as "Optimize all settings for lowest latency. Always safe to
-            // enable." — match the reference leg's setting here.
-            g_object_set(audiosrc, "low-latency", TRUE, nullptr);
-            qDebug() << "PublishPipeline: audio source: wasapi2src"
+        audiosrc = talq::media::makeMicrophone("pub-audiosrc", useSelected ? audioDeviceId.toUtf8() : QByteArray(),
+                                               talq::media::Latency::Call);
+        if (audiosrc)
+            qDebug() << "PublishPipeline: audio source:"
+                     << gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(gst_element_get_factory(audiosrc)))
                      << (useSelected ? "(selected device)" : "(system default)");
-            if (useSelected)
-                g_object_set(audiosrc, "device", audioDeviceId.toUtf8().constData(), nullptr);
-        } else {
-            audiosrc = gst_element_factory_make("wasapisrc", "pub-audiosrc");
-            if (audiosrc) {
-                g_object_set(audiosrc, "low-latency", FALSE, nullptr);
-                qDebug() << "PublishPipeline: audio source: wasapisrc"
-                         << (useSelected ? "(selected device)" : "(system default)");
-                if (useSelected)
-                    g_object_set(audiosrc, "device", audioDeviceId.toUtf8().constData(), nullptr);
-            } else {
-                audiosrc = gst_element_factory_make("autoaudiosrc", "pub-audiosrc");
-                qDebug() << "PublishPipeline: audio source: autoaudiosrc";
-            }
-        }
         if (useSelected)
             qDebug() << "PublishPipeline: using audio input device" << audioDeviceId;
     }
@@ -2120,10 +2095,9 @@ bool PublishPipeline::switchMicrophoneInPlace(const QString &deviceId)
     if (!m_running || m_shuttingDown.load() || !m_pipeline) return false;
     GstElement *mic = gst_bin_get_by_name(GST_BIN(m_pipeline), "pub-audiosrc");
     if (!mic) return false;
-    // By factory, not by the "device" property: wasapisrc has one too, without a live switch.
     GstElementFactory *f = gst_element_get_factory(mic);
     const gchar *kind = f ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(f)) : nullptr;
-    if (g_strcmp0(kind, "wasapi2src") != 0) {
+    if (!talq::media::switchesDeviceLive(mic)) {
         qInfo() << "PublishPipeline: the microphone source is" << (kind ? kind : "unknown")
                 << "- it cannot change device in place";
         gst_object_unref(mic);
@@ -2160,7 +2134,7 @@ bool PublishPipeline::switchMicrophoneInPlace(const QString &deviceId)
     // destroy-notify clears that whenever a re-open ends.
     if (m_align) m_align->micSwitchInFlight.store(true, std::memory_order_release);
     qInfo().noquote() << "PublishPipeline: microphone ->" << m_micSwitchShown
-                      << "in place (wasapi2src live device change); the pipeline clock is"
+                      << "in place (" << kind << "live device change); the pipeline clock is"
                       << (onMicClock ? "this source's own (it holds still for the swap itself)"
                                      : "another element's");
 
@@ -2178,6 +2152,7 @@ bool PublishPipeline::switchMicrophoneInPlace(const QString &deviceId)
             SetCtx &ctx = *static_cast<SetCtx *>(user);
             MicSwitchCell &c = *ctx.cell;
             quint64 applied = 0;
+            bool moved = true;
             {
                 std::lock_guard<std::mutex> one(c.applyMx);
                 if (!c.alive.load()) return;   // torn down before we ran
@@ -2187,14 +2162,16 @@ bool PublishPipeline::switchMicrophoneInPlace(const QString &deviceId)
                     id = c.wanted;
                     applied = c.wantedSeq;
                 }
-                // NULL for the system default, explicitly: leaving the property alone would keep
-                // the endpoint the source is on.
-                g_object_set(el, "device", id.isEmpty() ? nullptr : id.constData(), nullptr);
+                talq::media::setMicrophoneDevice(el, id);
+                moved = talq::media::isOnDevice(el, id);
             }
             // qApp outlives every pipeline, so the hop itself is safe.
-            QMetaObject::invokeMethod(qApp, [alive = ctx.alive, self = ctx.self, cell = ctx.cell, applied]() {
+            QMetaObject::invokeMethod(qApp, [alive = ctx.alive, self = ctx.self, cell = ctx.cell, applied, moved]() {
                 if (alive.expired() || !cell->alive.load() || cell != self->m_micSwitchCell) return;
-                self->onMicSwitchSet(applied);
+                if (moved)
+                    self->onMicSwitchSet(applied);
+                else if (self->m_micSwitchWatching && applied == self->m_micSwitchSeq)
+                    self->failMicSwitch(QStringLiteral("the sound server left the microphone where it was"));
             }, Qt::QueuedConnection);
         },
         new SetCtx{m_micSwitchCell, m_aliveToken, this},
@@ -2210,8 +2187,8 @@ void PublishPipeline::onMicSwitchSet(quint64 seq)
     if (!m_micSwitchWatching || seq != m_micSwitchSeq || m_micSwitchSetAtMs >= 0) return;
     m_micSwitchSetAtMs = m_micSwitchClock.elapsed();
     qInfo().noquote() << "PublishPipeline: microphone device set after" << m_micSwitchSetAtMs
-                      << "ms; wasapi2 opens" << m_micSwitchShown
-                      << "in the background while the old one keeps capturing";
+                      << "ms;" << m_micSwitchShown
+                      << "opens in the background while the old one keeps capturing";
 }
 
 void PublishPipeline::onMicSwitchWatchTick()
@@ -3038,14 +3015,8 @@ void PublishPipeline::logAudioDevicesAsync(const QString &why)
                 }
                 GParamSpec *dp = g_object_class_find_property(k, "device");
                 if (!dp || dp->value_type != G_TYPE_STRING) return out + QStringLiteral(" device=n/a");
-                gchar *dev = nullptr;
-                g_object_get(e, "device", &dev, nullptr);
-                if (!dev || !*dev) {
-                    g_free(dev);
-                    return out + QStringLiteral(" device=<default>");
-                }
-                const QByteArray id(dev);
-                g_free(dev);
+                const QByteArray id = talq::media::deviceOf(e);
+                if (id.isEmpty()) return out + QStringLiteral(" device=<default>");
                 const QString name = talq::audioEndpointFriendlyName(id, false);
                 return out + QStringLiteral(" device=") + QString::fromUtf8(id)
                        + (name.isEmpty() ? QString() : QStringLiteral(" \"%1\"").arg(name));
@@ -3127,7 +3098,7 @@ void PublishPipeline::reopenFarRefSource(bool deviceSwitch)
             // Set while stopped, so the Open below activates it. Always set, NULL for the
             // default: leaving the property alone would keep the previous endpoint. On a
             // watchdog re-open it is the unchanged id, which changes nothing.
-            g_object_set(el, "device", ctx.device.isEmpty() ? nullptr : ctx.device.constData(), nullptr);
+            talq::media::setPlaybackReferenceDevice(el, ctx.device);
             const GstStateChangeReturn r =
                 gst_element_set_state(el, GST_STATE_PLAYING);          // Open: activates that endpoint (empty: the CURRENT default)
             c.testBlackout.store(false);                               // the simulated stall ends when the re-open RETURNS
@@ -6004,6 +5975,9 @@ quint64 PublishPipeline::takeEncQueueOverruns()
 
 bool PublishPipeline::buildFarEndTail()
 {
+    // (Below: how it is on Windows. On Linux the reference is the monitor of the output,
+    // which the sound server offers for every device; see MediaElements.)
+    //
     // 0.55.3 AEC — the far-end REFERENCE for webrtcdsp is a WASAPI render
     // LOOPBACK capture of the actual output endpoint (wasapi2src loopback=true on
     // the SAME device the remote audio plays to). Loopback records exactly what
@@ -6021,7 +5995,9 @@ bool PublishPipeline::buildFarEndTail()
     // dsp's name lookup; a build failure degrades to AEC-off (never a call drop).
     if (!m_pipeline) return false;
     m_farMixer = nullptr;   // no mixer in the loopback design (addFarEndPeer no-ops)
-    m_farSrc           = gst_element_factory_make("wasapi2src",     "pub-aec-ref");
+    // Capture of the SAME output the remote audio plays to (m_farOutputDeviceId == the
+    // user's selected output device, the one the per-sub sinks use; empty = the default).
+    m_farSrc           = talq::media::makePlaybackReference("pub-aec-ref", m_farOutputDeviceId.toUtf8());
     GstElement *conv   = gst_element_factory_make("audioconvert",   "pub-far-conv");
     GstElement *res    = gst_element_factory_make("audioresample",  "pub-far-res");
     GstElement *caps   = gst_element_factory_make("capsfilter",     "pub-far-caps");
@@ -6035,16 +6011,9 @@ bool PublishPipeline::buildFarEndTail()
         m_farSrc = m_farProbe = m_farSink = nullptr;
         return false;
     }
-    // Loopback capture of the SAME render endpoint the remote audio plays to
-    // (m_farOutputDeviceId == the user's selected output device, the one the
-    // per-sub sinks use; empty = default endpoint). low-latency keeps the
-    // reference close to real time; silence-on-device-mute keeps the timeline
-    // continuous if muted; do-timestamp stamps on the shared publisher clock so
-    // the probe's running-time aligns with the mic leg's webrtcdsp.
-    g_object_set(m_farSrc, "loopback", TRUE, "low-latency", TRUE,
-                 "loopback-silence-on-device-mute", TRUE, "do-timestamp", TRUE, nullptr);
-    if (!m_farOutputDeviceId.isEmpty())
-        g_object_set(m_farSrc, "device", m_farOutputDeviceId.toUtf8().constData(), nullptr);
+    // do-timestamp stamps on the shared publisher clock so the probe's running-time
+    // aligns with the mic leg's webrtcdsp.
+    g_object_set(m_farSrc, "do-timestamp", TRUE, nullptr);
     // TALQ_AEC_REF_CLOCK=retimestamp (default OFF; Option B in the 2026-10-30 AEC study):
     // the loopback source's timeline is a once-anchored sample counter that is only re-synced
     // after a whole ring buffer (gst audiobasesrc "skew" slaving, the default), so against the

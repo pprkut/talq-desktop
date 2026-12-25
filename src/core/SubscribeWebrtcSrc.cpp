@@ -1,4 +1,5 @@
 #include "core/SubscribeWebrtcSrc.h"
+#include "core/MediaElements.h"
 #include "core/RtcpVideoFirst.h"
 #include <QCoreApplication>
 #include <gst/rtp/gstrtpbuffer.h>  // GST_RTP_BUFFER_FLAG_RETRANSMISSION (#217 test drop)
@@ -190,17 +191,15 @@ void applyAudioOutput(SubscribeWebrtcSrc::AudioOutputCell &cell, GstElement *sin
         std::lock_guard<std::mutex> lk(cell.wantedMx);
         id = cell.wanted;
     }
-    // NULL for the system default, explicitly: leaving the property alone would keep
-    // whatever endpoint the sink was on.
-    g_object_set(sink, "device", id.isEmpty() ? nullptr : id.constData(), nullptr);
+    talq::media::setSpeakerDevice(sink, id);
+    if (!talq::media::isOnDevice(sink, id))
+        qWarning() << "SubscribeWebrtcSrc: the sound server left the playback where it was, not on" << id;
 
     // [AUDDEV] (diagnosis only): read back what the sink now holds, here where the set ran,
     // never on the Qt thread (the element keeps its lock through a live switch). NULL = the
     // default was requested. These reads are cheap; the endpoint-name lookup (COM, the audio
     // service) and the log line run on GStreamer's pool thread, so the sink's start is not
     // held up by them.
-    gchar *dev = nullptr;
-    g_object_get(sink, "device", &dev, nullptr);
     gint64 bufferUs = -1, latencyUs = -1;
     if (g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "buffer-time")
         && g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "latency-time"))
@@ -209,8 +208,7 @@ void applyAudioOutput(SubscribeWebrtcSrc::AudioOutputCell &cell, GstElement *sin
         QByteArray tag, id, factory;
         gint64 bufferUs, latencyUs;
     };
-    auto *bound = new BoundCtx{ {}, (dev && *dev) ? QByteArray(dev) : QByteArray(), {}, bufferUs, latencyUs };
-    g_free(dev);
+    auto *bound = new BoundCtx{ {}, talq::media::deviceOf(sink), {}, bufferUs, latencyUs };
     if (GstElementFactory *f = gst_element_get_factory(sink))
         bound->factory = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(f));
     {
@@ -237,12 +235,6 @@ void applyAudioOutput(SubscribeWebrtcSrc::AudioOutputCell &cell, GstElement *sin
                                         << " resyncWatch=" << (talq::audioSinkDiscontWatchActive() ? "on" : "off");
         },
         bound, [](gpointer user) { delete static_cast<BoundCtx *>(user); });
-}
-
-bool isWasapi2Sink(GstElement *e)
-{
-    GstElementFactory *f = gst_element_get_factory(e);
-    return f && g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(f)), "wasapi2sink") == 0;
 }
 
 // ── Loss-driven keyframe requests (1.0.7) ────────────────────────────
@@ -1393,7 +1385,7 @@ bool SubscribeWebrtcSrc::setAudioOutputDevice(const QString &deviceId)
     }
     bool moved = false;
     for (GstElement *s : sinks) {
-        if (isWasapi2Sink(s)) {
+        if (talq::media::switchesDeviceLive(s)) {
             m_audioSwitched.store(true);
             // Each switch may report its own failure: a second failed pick later in the
             // call must not fall through to error(), which would leave this peer silent.
@@ -2616,10 +2608,9 @@ void SubscribeWebrtcSrc::onPadAdded(GstElement *, GstPad *pad, gpointer ud)
         // per-sub chain. m_aecPlayoutSink / onAecPlayoutSample are now unused.
         GstElement *conv = gst_element_factory_make("audioconvert", nullptr);
         GstElement *res  = gst_element_factory_make("audioresample", nullptr);
-        GstElement *sink = gst_element_factory_make("wasapi2sink", nullptr);
+        GstElement *sink = talq::media::makeSpeaker(nullptr);
         // Counts this sink's resync warnings ([AUDSINK], reportPlaybackDiscont); diagnosis only.
         if (sink) talq::attachAudioSinkDiscontCounter(sink);
-        if (!sink) sink = gst_element_factory_make("autoaudiosink", nullptr);
         if (!conv || !res || !sink) {
             if (conv) gst_object_unref(conv); if (res) gst_object_unref(res);
             if (sink) gst_object_unref(sink); return;
