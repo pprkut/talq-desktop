@@ -1,0 +1,15 @@
+# What the tests in tests/linux need besides TalQ itself: a sound system, and a Wayland and an X11
+# desktop, of their own.
+dbus
+dbus-daemon
+pipewire
+pipewire-bin
+pipewire-pulse
+wireplumber
+pulseaudio-utils
+sway
+swaybg
+xdg-desktop-portal
+xdg-desktop-portal-wlr
+xvfb
+x11-xserver-utils

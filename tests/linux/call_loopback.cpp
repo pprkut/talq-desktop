@@ -10,13 +10,16 @@
 #include "core/MediaElements.h"
 #include "core/MediaRequirements.h"
 #include "core/PublishPipeline.h"
+#include "core/ScreenSharePipeline.h"
+#include "platform/linux/ScreenCast.h"
+#include "ui/SharePickerDialog.h"
 #include "core/SubscribeWebrtcSrc.h"
 
 #include <QCoreApplication>
 #include <QColor>
 #include <QElapsedTimer>
 #include <QEventLoop>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QImage>
 #include <QProcess>
 #include <QSettings>
@@ -384,6 +387,79 @@ void kernelCamera()
     check(c.errors.isEmpty() && cameraErrors.isEmpty(), "no error: " + (c.errors + cameraErrors).join("; "));
 }
 
+// On a screen of its own: tests/linux/screen-session.sh.
+void share()
+{
+    const auto paint = [](const char *colour) {
+        QString command = qEnvironmentVariable("TALQ_SCREEN_COLOUR");
+        QStringList words = command.replace('%', QLatin1String(colour)).split(' ');
+        const QString program = words.takeFirst();
+        QProcess::execute(program, words);
+    };
+    const bool wayland = QGuiApplication::platformName() == QLatin1String("wayland");
+    check(talq::ScreenCast::usesPortal() == wayland, "how this desktop shares: " + talq::ScreenCast::description());
+    for (const char *time : {"first", "second"}) {
+        // As the user does it: on Wayland "Share" opens the desktop's chooser, on X11 there is a list.
+        SharePickerDialog picker;
+        picker.show();
+        for (QListWidget *list : picker.findChildren<QListWidget *>())
+            if (list->isVisible()) list->setCurrentRow(0);
+        spin(500);
+        if (qEnvironmentVariableIsSet("TALQ_TEST_PICTURE")) picker.grab().save(qEnvironmentVariable("TALQ_TEST_PICTURE"));
+        for (QPushButton *b : picker.findChildren<QPushButton *>())
+            if (b->text() == QLatin1String("Share")) b->click();
+        waitFor([&] { return picker.result() == QDialog::Accepted; }, 15000);
+        if (!check(picker.result() == QDialog::Accepted, "the user picks what to share")) return;
+        const std::shared_ptr<talq::ScreenCast> cast = picker.screenCast();
+        check(bool(cast) == wayland && picker.selectedTarget().type == ShareTarget::Monitor
+              && picker.selectedTarget().monitorIndex == 0, "a screen, and which one");
+
+        ScreenSharePipeline pub;
+        SubscribeWebrtcSrc sub(QStringLiteral("screen"));
+        QTimer poll;
+        QStringList errors;
+        QImage seen;
+        int pictures = 0;
+        QObject::connect(&poll, &QTimer::timeout, &pub, &ScreenSharePipeline::pollBus);
+        QObject::connect(&pub, &ScreenSharePipeline::localOfferReady, &sub, &SubscribeWebrtcSrc::setRemoteOffer);
+        QObject::connect(&sub, &SubscribeWebrtcSrc::localAnswerReady, &pub, &ScreenSharePipeline::setRemoteAnswer);
+        QObject::connect(&pub, &ScreenSharePipeline::iceCandidateReady, &sub, &SubscribeWebrtcSrc::addIceCandidate);
+        QObject::connect(&sub, &SubscribeWebrtcSrc::iceCandidateReady, &pub, &ScreenSharePipeline::addIceCandidate);
+        QObject::connect(&pub, &ScreenSharePipeline::error, &pub, [&](const QString &e) { errors << e; });
+        QObject::connect(&sub, &SubscribeWebrtcSrc::error, &pub, [&](const QString &e) { errors << e; });
+        QObject::connect(sub.videoProvider(), &VideoFrameProvider::imageReady, &pub,
+                         [&](const QImage &i) { seen = i; ++pictures; });
+        // Not in the middle: that is where the mouse is.
+        const auto colour = [&] { return seen.isNull() ? QColor(Qt::black) : seen.pixelColor(seen.width() / 4, seen.height() / 4); };
+        paint("d02020");
+        poll.start(20);
+        if (!check(sub.start({}, {}, {}) && pub.start({}, {}, 0, 0, cast), QStringLiteral("the %1 share starts").arg(QLatin1String(time)))) return;
+        const bool sees = waitFor([&] { return colour().red() > 130 && colour().blue() < 90; }, 20000);
+        check(sees, "the other side sees the screen (" + colour().name() + ')');
+        check(seen.size() == QSize(1280, 720), QStringLiteral("all of it (%1x%2)").arg(seen.width()).arg(seen.height()));
+        spin(1000);
+        pictures = 0;
+        spin(3000);
+        check(pictures >= 9 && pictures <= 50, QStringLiteral("while nothing changes %1 pictures in 3 seconds").arg(pictures));
+        paint("2020d0");
+        const bool follows = waitFor([&] { return colour().blue() > 130 && colour().red() < 90; }, 2000);
+        check(follows, "a change is there at once (" + colour().name() + ')');
+        check(errors.isEmpty(), "no error: " + errors.join("; "));
+        if (wayland && time[0] == 's') {
+            bool ended = false;
+            QObject::connect(cast.get(), &talq::ScreenCast::ended, &pub, [&] { ended = true; });
+            QProcess::execute("swaymsg", {"output", "*", "disable"});
+            const bool noticed = waitFor([&] { return ended || !errors.isEmpty(); }, 5000);
+            check(noticed, QStringLiteral("the screen is gone, and TalQ knows (%1)")
+                  .arg(ended ? QStringLiteral("by the portal") : errors.join("; ")));
+        }
+        poll.stop();
+        pub.stop();
+        sub.stop();
+        spin(500);
+    }
+}
+
 void noSoundServer()
 {
     qputenv("PULSE_SERVER", "unix:/nowhere");
@@ -401,7 +477,7 @@ void noSoundServer()
 
 int main(int argc, char **argv)
 {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    if (!qEnvironmentVariableIsSet("TALQ_SCREEN_COLOUR")) qputenv("QT_QPA_PLATFORM", "offscreen");
     if (!qEnvironmentVariableIsSet("TALQ_SOUND_SESSION")) {
         std::fputs("Run this through tests/linux/sound-session.sh.\n", stderr);
         return 2;
@@ -416,7 +492,7 @@ int main(int argc, char **argv)
             end(p);
         }
     }
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
 
     const QStringList missing = talq::missingMediaComponents();
     if (!check(missing.isEmpty(), "every media component is installed: " + missing.join(", "))) return 1;
@@ -433,12 +509,12 @@ int main(int argc, char **argv)
 
     const struct { const char *name; void (*run)(); } all[] = {
         {"devices", devices}, {"call", call}, {"missing-microphone", missingMicrophone},
-        {"no-sound-server", noSoundServer}, {"video", video},
+        {"no-sound-server", noSoundServer}, {"video", video}, {"share", share},
         {"kernel-camera", kernelCamera},
     };
     const QString only = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
     for (const auto &t : all) {
-        if (t.run == kernelCamera && only != QLatin1String(t.name)) continue;
+        if ((t.run == kernelCamera || t.run == share) && only != QLatin1String(t.name)) continue;
         if (!QString::fromLatin1(t.name).contains(only)) continue;
         std::printf("-- %s\n", t.name);
         t.run();

@@ -19,6 +19,9 @@
 #include "core/DebugMonitor.h"   // readProcessMemoryMB() for the host-protection watchdog
 #include "core/TurnList.h"       // TURN relay plan: host order by probe RTT
 #include "ui/ShareOverlay.h"
+#ifdef Q_OS_LINUX
+#include "platform/linux/ScreenCast.h"
+#endif
 #include "models/ConversationListModel.h"
 #include <QJsonObject>
 #include <QDateTime>
@@ -4753,14 +4756,33 @@ void CallManager::dispatchScreenSendoffer()
     }
 }
 
-void CallManager::startScreenShare(int monitorIndex, quintptr windowHandle, bool presentation)
+bool CallManager::screenShareIsWindow() const
+{
+#ifdef Q_OS_LINUX
+    if (m_ssCast) return m_ssCast->isWindow();
+#endif
+    return m_ssWindowHandle != 0;
+}
+
+void CallManager::startScreenShare(int monitorIndex, quintptr windowHandle, bool presentation,
+                                   const std::shared_ptr<talq::ScreenCast> &cast)
 {
     if (m_state != Active && m_state != Connecting) return;
+#ifdef Q_OS_LINUX
+    // The desktop has a "stop sharing" of its own.
+    if (cast) {
+        // Queued: stopping deletes the object that says so.
+        connect(cast.get(), &talq::ScreenCast::ended, this, [this, ended = cast.get()] {
+            if (m_ssCast.get() == ended) stopScreenShare();
+        }, Qt::QueuedConnection);
+    }
+#endif
 
     // Remember the target so a confirm-timeout retry / queued back-to-back
     // start rebuilds the SAME screen/window without re-prompting.
     m_ssMonitorIndex = monitorIndex;
     m_ssWindowHandle = windowHandle;
+    m_ssCast = cast;
     // Per-share, remembered for the same reason: a confirm-timeout retry must
     // rebuild at the SAME quality the user asked for. Never written back to
     // Video/screenShareQuality — the toggle lifts the clamp, it is not a
@@ -4982,9 +5004,10 @@ void CallManager::buildAndStartSharePipeline(int monitorIndex, quintptr windowHa
 
     connect(&m_glibTimer, &QTimer::timeout, m_screenSharePipeline, &ScreenSharePipeline::pollBus);
 
-    if (!m_screenSharePipeline->start(m_stunServer, effectiveTurnServers(), monitorIndex, windowHandle)) {
+    if (!m_screenSharePipeline->start(m_stunServer, effectiveTurnServers(), monitorIndex, windowHandle, m_ssCast)) {
         qWarning() << "CallManager: failed to start screen share pipeline";
         m_screenSharing = false;
+        m_ssCast.reset();
         // start() can emit error() synchronously (DirectConnection ->
         // stopScreenShare), which may already have deleteLater'd + nulled the
         // pipeline before we reach here -- don't deref a null (pre-existing).
@@ -5010,6 +5033,7 @@ void CallManager::buildAndStartSharePipeline(int monitorIndex, quintptr windowHa
     // frameless). Done here (not only in startScreenShare) so a confirm-timeout
     // retry or a queued back-to-back start re-shows the frame for its target
     // rather than dropping it. showForMonitor is idempotent on re-show.
+#ifndef Q_OS_LINUX   // there the border would be in the picture, and the desktop shows a sign of its own
     if (ShareOverlay::shouldShowForShare(
             QSettings("TalQ", "TalQ")
                 .value("Video/screenShareBorder", true).toBool(),
@@ -5018,6 +5042,7 @@ void CallManager::buildAndStartSharePipeline(int monitorIndex, quintptr windowHa
             m_shareOverlay = new ShareOverlay();
         m_shareOverlay->showForMonitor(monitorIndex);
     }
+#endif
 }
 
 void CallManager::requestPeerVideoQuality(const QString &sessionId, int substream, bool manual)
@@ -5958,6 +5983,7 @@ void CallManager::stopScreenShare()
     // updateCameraSuppression() keeps suppression on (its predicate sees the
     // remaining m_screenSubscribers entries).
     m_screenSharing = false;
+    m_ssCast.reset();   // gives the permission back to the desktop
     updateCameraSuppression();
     // Defensive: clear the per-share sid so a subsequent re-share starts
     // from a fresh signaling identity (any straggler messages bound to
@@ -6141,8 +6167,9 @@ void CallManager::setScreenShareQuality(int level)
     // -- should not happen): terminal stop+start at the new quality.
     const int mi = m_ssMonitorIndex;
     const quintptr wh = m_ssWindowHandle;
+    const auto cast = m_ssCast;
     stopScreenShare();
-    startScreenShare(mi, wh);
+    startScreenShare(mi, wh, false, cast);
 }
 
 // "Keep full frame rate in dim light" (CameraExposurePriority.h): turn the

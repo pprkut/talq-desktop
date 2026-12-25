@@ -740,7 +740,12 @@ void SettingsDialog::buildSharing()
     connect(m_ssBorderCheck, &QCheckBox::toggled, this, [](bool checked) {
         QSettings("TalQ", "TalQ").setValue("Video/screenShareBorder", checked);
     });
+#ifdef Q_OS_LINUX
+    m_ssBorderCheck->setParent(this);   // TalQ draws none there
+    m_ssBorderCheck->hide();
+#else
     share->add(tr("Border around the shared screen"), tr("So you always see what is shared. A single window never gets one."), m_ssBorderCheck, tr("frame"));
+#endif
 
     // 0.41.4-beta — Presentation mode + Maximum send resolution. The
     // 0.41.0 combo exposed 720p/1080p/1440p/2160p unconditionally; a

@@ -45,11 +45,11 @@ jobs:
           apt-get install -y --no-install-recommends cargo rustc curl ca-certificates
           TALQ_PLUGIN_BUILD_DIR=/tmp/plugins scripts/linux/build-webrtc-plugins.sh gst-plugins
 
-      - name: Test calls on a sound system of their own
+      - name: Test calls on a desktop of their own
         shell: bash
         run: |
-          apt-get install -y --no-install-recommends $(sed 's/#.*//' scripts/linux/run-deps-ubuntu.txt) \
-            dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
+          apt-get install -y --no-install-recommends \
+            $(cat scripts/linux/run-deps-ubuntu.txt scripts/linux/test-deps-ubuntu.txt | sed 's/#.*//')
           export GST_PLUGIN_PATH=$PWD/gst-plugins
           ctest --test-dir build --output-on-failure -j3
 
@@ -82,6 +82,5 @@ jobs:
           chmod +x build/talq-call-loopback tests/linux/sound-session.sh
           docker run --rm --device /dev/video0 -v /run/udev:/run/udev:ro -v "$PWD:/t" -w /t -e DEBIAN_FRONTEND=noninteractive ubuntu:26.04 bash -ec '
             apt-get update
-            apt-get install -y --no-install-recommends $(cat scripts/linux/*-deps-ubuntu.txt | sed "s/#.*//") \
-              dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
+            apt-get install -y --no-install-recommends $(cat scripts/linux/*-deps-ubuntu.txt | sed "s/#.*//")
             GST_PLUGIN_PATH=$PWD/gst-plugins tests/linux/sound-session.sh build/talq-call-loopback kernel-camera'

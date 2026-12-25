@@ -17,6 +17,10 @@
 #include <QScreen>
 #include <QUrl>
 
+#ifdef Q_OS_LINUX
+#include "platform/linux/ScreenCast.h"
+#endif
+
 #ifdef Q_OS_WIN
 #include <windows.h>   // MonitorFromPoint / HMONITOR / HWND
 
@@ -176,9 +180,13 @@ ScreenSharePipeline::~ScreenSharePipeline()
 }
 
 bool ScreenSharePipeline::start(const QString &stunServer, const QList<TurnServer> &turnServers,
-                                int monitorIndex, quintptr windowHandle)
+                                int monitorIndex, quintptr windowHandle,
+                                const std::shared_ptr<talq::ScreenCast> &cast)
 {
     if (m_running) return false;
+#ifndef Q_OS_LINUX
+    Q_UNUSED(cast)
+#endif
 
     m_pipeline = gst_pipeline_new(nullptr);
     m_webrtcbin = gst_element_factory_make("webrtcbin", nullptr);
@@ -375,6 +383,13 @@ bool ScreenSharePipeline::start(const QString &stunServer, const QList<TurnServe
         }
     }
 #endif
+#ifdef Q_OS_LINUX
+    if (!screenSrc) {
+        screenSrc = cast ? cast->makeSource(m_shareFps)
+                         : talq::ScreenCast::makeX11Source(monitorIndex, m_shareFps);
+        m_fromDesktop = screenSrc && cast;
+    }
+#endif
 
     if (!screenSrc) {
         // d3d11screencapturesrc unavailable / refused to construct. The
@@ -391,12 +406,16 @@ bool ScreenSharePipeline::start(const QString &stunServer, const QList<TurnServe
         // here is the OS lacking Windows Graphics Capture (old Win10 / LTSC), not
         // a missing component — don't blame "this build". Monitor capture now
         // tries WGC then DXGI, so reaching here means both failed.
+#ifdef Q_OS_WIN
         const QString why = (windowHandle != 0)
             ? "Single-window sharing needs Windows Graphics Capture, which this "
               "version of Windows doesn't support. Update Windows, or share your "
               "whole screen instead."
             : "Couldn't start screen capture on this system. Try sharing a single "
               "window instead, or update your graphics drivers.";
+#else
+        const QString why = "The desktop gave no picture of the screen. Is the GStreamer plugin of PipeWire installed?";
+#endif
         qWarning() << "ScreenSharePipeline:" << why;
         // m_webrtcbin (created at :162) isn't bin-added until the
         // gst_bin_add_many further down (:605/:612) — nothing constructed
@@ -1161,6 +1180,15 @@ void ScreenSharePipeline::pollBus()
             gst_message_parse_error(msg, &err, &dbg);
             qWarning() << "ScreenSharePipeline ERROR:" << err->message;
             g_clear_error(&err); g_free(dbg);
+            // Linux: the desktop ended the stream, because the shared window is gone. There is nothing
+            // to retry.
+            if (m_fromDesktop && m_firstFrameSeen.load() && m_screenSrc
+                && gst_object_has_as_ancestor(GST_MESSAGE_SRC(msg), GST_OBJECT(m_screenSrc))) {
+                gst_message_unref(msg);
+                gst_object_unref(bus);
+                emit error(QStringLiteral("What was shared is gone."));
+                return;
+            }
         }
         gst_message_unref(msg);
     }

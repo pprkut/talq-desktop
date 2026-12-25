@@ -360,9 +360,9 @@ void CallWindow::pickShareTarget()
     // one share type silently ignoring the toggle.
     const bool presentation = picker.presentationMode();
     if (target.type == ShareTarget::Window)
-        m_call->startScreenShare(0, target.windowHandle, presentation);
+        m_call->startScreenShare(0, target.windowHandle, presentation, picker.screenCast());
     else
-        m_call->startScreenShare(target.monitorIndex, 0, presentation);
+        m_call->startScreenShare(target.monitorIndex, 0, presentation, picker.screenCast());
 }
 
 void CallWindow::setShiftStatus(ShiftStatusService *shiftStatus)

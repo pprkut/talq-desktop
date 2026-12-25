@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -45,6 +46,7 @@
 
 class BackgroundEngine;   // #20 — owned by CallManager; lives across calls.
 class ConversationListModel;
+namespace talq { class ScreenCast; }
 class ShareOverlay;       // #72 — coloured monitor border while screen-sharing.
 
 class CallManager : public QObject
@@ -280,7 +282,8 @@ public:
     // to 4K) at 30 fps; false clamps it to 1080p at 15 fps. Per-share only — it
     // never rewrites Video/screenShareQuality.
     Q_INVOKABLE void startScreenShare(int monitorIndex = 0, quintptr windowHandle = 0,
-                                      bool presentation = false);
+                                      bool presentation = false,
+                                      const std::shared_ptr<talq::ScreenCast> &cast = {});
     Q_INVOKABLE void stopScreenShare();
     bool isScreenSharing() const { return m_screenSharing; }
     // 0.53.1 — true when the active share is a single WINDOW (not a full monitor).
@@ -289,7 +292,7 @@ public:
     // stage makes the capture grab TalQ-showing-the-share → a frozen hall-of-mirrors
     // (and the near-static content stalls the receiver into a rebuild). Window shares
     // capture only that app window, so there's no feedback.
-    bool screenShareIsWindow() const { return m_ssWindowHandle != 0; }
+    bool screenShareIsWindow() const;
     // Index into QApplication::screens() of the monitor being shared (the share
     // picker assigns it from that same list). Only meaningful for a MONITOR
     // share (screenShareIsWindow()==false) — lets the stage tell whether the
@@ -1228,6 +1231,7 @@ private:
     // screen/window without re-prompting.
     int m_ssMonitorIndex = 0;
     quintptr m_ssWindowHandle = 0;
+    std::shared_ptr<talq::ScreenCast> m_ssCast;   // Linux: what the desktop lets us share, in place of the two above
     int m_ssQuality = 1;   // 0=720p 1=1080p 2=1440p 3=Native (persisted; default 1080p —
                            // kept in lockstep with the QSettings fallbacks in
                            // buildAndStartSharePipeline and SharePickerDialog)

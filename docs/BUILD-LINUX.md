@@ -53,7 +53,8 @@ part is missing, TalQ still starts for the chat and names what is missing on its
 ## Test
 
 `-DTALQ_BUILD_TESTS=ON` builds a test that makes a call inside one process, from TalQ's own sender to its
-own receiver. It brings its own PipeWire, so it does not touch the sound of your desktop:
+own receiver. It brings its own sound system and screens, so it does not touch those of your desktop, and
+needs `scripts/linux/test-deps-ubuntu.txt` for that:
 
 ```bash
 GST_PLUGIN_PATH=$PWD/build/gst-plugins ctest --test-dir build --output-on-failure
@@ -70,7 +71,7 @@ notifications, through that entry.
 
 ## What works
 
-Chat, audio calls and video calls work. Screen sharing comes next.
+Chat, audio calls, video calls and screen sharing work.
 
 Some things depend on the desktop:
 
@@ -89,6 +90,10 @@ Some things depend on the desktop:
 - **Video on the graphics card**: TalQ sends with NVIDIA's encoder, VA-API (Intel, AMD) or the encoder of
   an ARM board (V4L2), whichever works, and otherwise on the processor. VA-API needs the driver of your
   card, `intel-media-va-driver` or `mesa-va-drivers`. The Home page shows what is in use.
+- **Screen sharing** goes through xdg-desktop-portal: your desktop asks what to share, and TalQ gets
+  only that. GNOME, KDE and the wlroots desktops (Sway, Hyprland) have it, each in a package of its own
+  such as `xdg-desktop-portal-gnome`. On an X11 desktop without it TalQ reads the screen directly and
+  offers whole screens only. The border around a shared screen is Windows only.
 - **Updates** come from wherever you installed TalQ; it does not look for them itself.
 
 The settings are in `~/.config/TalQ`, the message cache and the log in `~/.local/share/TalQ`.
