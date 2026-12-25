@@ -1,4 +1,5 @@
 #include "core/MediaElements.h"
+#include <gst/base/gstbasesrc.h>
 
 #include <QDebug>
 #include <QDir>
@@ -227,9 +228,19 @@ bool isOnDevice(GstElement *e, const QByteArray &id)
     return false;
 }
 
-void stampOnArrival(GstElement *pipewiresrc)
+GstElement *makePipeWireSource(const char *name)
 {
-    GstPad *pad = gst_element_get_static_pad(pipewiresrc, "src");
+    GstElement *e = gst_element_factory_make("pipewiresrc", name);
+    if (!e) return nullptr;
+    g_object_set(e, "client-name", "TalQ", "provide-clock", FALSE, nullptr);
+    // GstBaseSrc holds each picture back until its own time has come: with these times, for as long as
+    // the computer has been on. do-timestamp only shifts them by the first, and a desktop's first picture
+    // can be an empty one stamped 0. They are live, so there is nothing to wait for. (This is the class
+    // of pipewiresrc, which nothing but TalQ uses in this process.)
+    GST_BASE_SRC_GET_CLASS(e)->get_times = [](GstBaseSrc *, GstBuffer *, GstClockTime *start, GstClockTime *end) {
+        *start = *end = GST_CLOCK_TIME_NONE;
+    };
+    GstPad *pad = gst_element_get_static_pad(e, "src");
     gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, [](GstPad *p, GstPadProbeInfo *info, gpointer) {
         GstElement *element = gst_pad_get_parent_element(p);
         GstBuffer *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
@@ -240,12 +251,13 @@ void stampOnArrival(GstElement *pipewiresrc)
         return GST_PAD_PROBE_OK;
     }, nullptr, nullptr);
     gst_object_unref(pad);
+    return e;
 }
 
 GstElement *makeCamera(const char *name, const Camera &camera)
 {
     if (camera.id.startsWith(kPipeWireCamera)) {
-        GstElement *e = gst_element_factory_make("pipewiresrc", name);
+        GstElement *e = makePipeWireSource(name);
         if (!e) return nullptr;
         // The element tells PipeWire what kind of stream it is only when the pipeline names a format.
         // Before a decodebin it does not, and a stream of no kind is not connected to anything.
@@ -253,9 +265,8 @@ GstElement *makeCamera(const char *name, const Camera &camera)
             "media.type", G_TYPE_STRING, "Video", "media.category", G_TYPE_STRING, "Capture",
             "media.role", G_TYPE_STRING, "Camera", nullptr);
         g_object_set(e, "target-object", camera.id.constData() + qstrlen(kPipeWireCamera),
-                     "client-name", "TalQ", "stream-properties", props, nullptr);
+                     "stream-properties", props, nullptr);
         gst_structure_free(props);
-        stampOnArrival(e);
         return e;
     }
     // Without a camera in the list v4l2src tries /dev/video0 and says what is wrong with it.

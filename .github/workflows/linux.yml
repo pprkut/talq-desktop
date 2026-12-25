@@ -80,7 +80,7 @@ jobs:
       - name: Call with it
         run: |
           chmod +x build/talq-call-loopback tests/linux/sound-session.sh
-          docker run --rm --device /dev/video0 -v "$PWD:/t" -w /t -e DEBIAN_FRONTEND=noninteractive ubuntu:26.04 bash -ec '
+          docker run --rm --device /dev/video0 -v /run/udev:/run/udev:ro -v "$PWD:/t" -w /t -e DEBIAN_FRONTEND=noninteractive ubuntu:26.04 bash -ec '
             apt-get update
             apt-get install -y --no-install-recommends $(cat scripts/linux/*-deps-ubuntu.txt | sed "s/#.*//") \
               dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
