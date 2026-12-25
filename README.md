@@ -23,7 +23,8 @@ For your phone: **[TalQ for Android on Google Play](https://play.google.com/stor
 > **Every call needs a Talk High Performance Backend** on the server — one-to-one
 > and group alike: TalQ does not implement Talk's internal signaling. On a Nextcloud with internal signaling only,
 > TalQ's chat works but calls do not, and a missing HPB is the thing most often
-> behind calls that do not work. Windows only for now on the desktop; on the
+> behind calls that do not work. On the desktop the releases are for Windows; Linux
+> (x86-64 and ARM) is new and [built from source](docs/BUILD-LINUX.md). On the
 > phone there is [TalQ for Android](https://github.com/kalinbogatzevski/talq-android) (chat, topics, files,
 > notifications, and one-to-one and group calls, with the same HPB requirement).
 
@@ -155,10 +156,13 @@ To check a download, run `Get-FileHash .\TalQ-v<version>-Setup.exe -Algorithm SH
 in PowerShell and compare the result with the `.sha256` file published next to
 the installer on the release page.
 
+**On Linux** there are no packages yet: see [docs/BUILD-LINUX.md](docs/BUILD-LINUX.md).
+
 ## Requirements
 
-- **Windows 10/11, 64-bit.** TalQ currently uses Windows-specific media
-  and compositor paths; Linux/macOS are not supported yet.
+- **Windows 10/11, 64-bit**, or **Linux** on x86-64 or 64-bit ARM, built from
+  source, with Qt 6.10 and GStreamer 1.28 (Ubuntu 26.04 has both). macOS is
+  not supported.
 - A **Nextcloud server with the Talk app** enabled, and an account on it.
   TalQ is tested with Talk 24 and 25.
 - For **calls** — one-to-one and group alike — that server also
@@ -377,8 +381,10 @@ TalQ is what I use every day, but it's honest about where it is:
   presence when a site provides nothing, so the failure mode is a quieter
   card rather than a broken one — but if you wire an endpoint up, I would
   like to hear how it went.
-- **Windows only.** Linux/macOS would need the media/compositor paths
-  reworked. On the phone there is a separate client,
+- **Linux is new.** Every part of TalQ has a Linux side, on x86-64 and ARM, but
+  it has been tested by machines more than by people: hardware video encoders,
+  real cameras and most desktops still need their first report. macOS is not
+  supported. On the phone there is a separate client,
   [TalQ for Android](https://github.com/kalinbogatzevski/talq-android), with one-to-one and group calls.
 - **Help especially welcome here:** call reliability across the range of
   NAT, firewall, and device configurations real users have is where

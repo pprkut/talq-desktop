@@ -14,7 +14,14 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-latest}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -55,7 +62,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: call-test
+          name: call-test-${{ matrix.arch }}
           path: |
             build/talq-call-loopback
             gst-plugins
@@ -65,15 +72,27 @@ jobs:
 
   # A call with a camera of the kernel's: its test camera, which only the machine itself can load.
   camera:
+    name: camera (${{ matrix.arch }})
     needs: build
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-latest}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: call-test
+          name: call-test-${{ matrix.arch }}
 
       - name: Load the kernel's test camera
         run: |
+          # In a package of its own up to Ubuntu 24.04.
+          modinfo vivid >/dev/null 2>&1 || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+          }
           sudo modprobe vivid n_devs=1 node_types=0x1
           ls -l /dev/video*
 
