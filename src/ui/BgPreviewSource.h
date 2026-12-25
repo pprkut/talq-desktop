@@ -5,8 +5,8 @@
 // changes on their own face WITHOUT having to join a call first.
 //
 // Design:
-// - Opens its own minimal GStreamer chain (mfvideosrc preferred,
-//   ksvideosrc fallback - matches PublishPipeline's selection) at a
+// - Opens its own minimal GStreamer chain (the camera element of
+//   MediaElements, as in PublishPipeline) at a
 //   small resolution (640×360) and modest framerate (15 fps). The
 //   chain is intentionally lighter than the publisher's; this is a
 //   preview, not a call.

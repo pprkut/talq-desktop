@@ -1,7 +1,6 @@
 # Building TalQ on Linux
 
-The Linux port is in progress, in stages:
-[talq-desktop#2](https://github.com/kalinbogatzevski/talq-desktop/issues/2).
+On x86-64 and on 64-bit ARM, by the same steps. There are no packages yet.
 
 TalQ needs a recent Qt 6 and GStreamer 1.24 or later. The Windows build uses Qt 6.10 and
 GStreamer 1.28; Ubuntu 26.04 ships the same versions and is what the port is built and tested on.
@@ -95,5 +94,20 @@ Some things depend on the desktop:
   such as `xdg-desktop-portal-gnome`. On an X11 desktop without it TalQ reads the screen directly and
   offers whole screens only. The border around a shared screen is Windows only.
 - **Updates** come from wherever you installed TalQ; it does not look for them itself.
+
+### On ARM boards
+
+- **The hardware encoder** is used where the kernel offers it as a V4L2 "stateful" encoder and GStreamer
+  makes a `v4l2h264enc` of it, as on the Raspberry Pi 4. This lists what your board has:
+
+  ```bash
+  gst-inspect-1.0 | grep v4l2
+  ```
+
+- **Without one**, as on the Raspberry Pi 5, TalQ encodes on the processor and lowers the picture size to
+  what it takes a weak computer to be. Settings, Screen sharing, More has "Graphics performance" when
+  that is wrong.
+- **The camera module** of a board comes through libcamera. PipeWire needs its plugin for that,
+  `libspa-0.2-libcamera` on Ubuntu and Debian.
 
 The settings are in `~/.config/TalQ`, the message cache and the log in `~/.local/share/TalQ`.
