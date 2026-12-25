@@ -97,6 +97,10 @@ public:
     // in UVBR falls through to x264enc. CallManager's load controller reads it to tell whether
     // encoding can share the hardware H.264 decoder's engine.
     QString videoEncoderFactory() const { return m_encoderFactory; }
+    // The SSRC a layer's video is sent with. The offer does not name it when there is one layer:
+    // the media server learns it from the packets and puts it in its own offer to the others. For
+    // tests/linux, which has no server.
+    quint32 videoSsrc(int layer = 0) const { return m_layers[layer].ssrc; }
     // Sum of nominal bitrates of currently-active layers — what the UI
     // telemetry chip reads. The actual wire rate matches this within the
     // RTP/RTCP overhead margin baked into the BWE thresholds.

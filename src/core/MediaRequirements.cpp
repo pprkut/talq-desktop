@@ -38,6 +38,11 @@ QStringList missingMediaComponents()
         { "speaker output",       {"wasapi2sink","wasapisink","autoaudiosink"} },
         { "H.264 encoder",        {"nvh264enc","qsvh264enc","mfh264enc","x264enc","openh264enc"} },
         { "H.264 decoder",        {"avdec_h264","nvh264dec","qsvh264dec","d3d11h264dec","openh264dec"} },
+#else
+        { "microphone capture",   {"pulsesrc","autoaudiosrc"} },
+        { "speaker output",       {"pulsesink","autoaudiosink"} },
+        { "H.264 encoder",        {"x264enc"} },
+        { "H.264 decoder",        {"avdec_h264","openh264dec"} },
 #endif
         { "VP8/VP9 decoder",      {"vp8dec","vp9dec"} },
     };

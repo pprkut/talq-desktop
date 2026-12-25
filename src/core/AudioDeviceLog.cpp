@@ -318,7 +318,7 @@ void DefaultAudioDeviceWatch::stop()
 
 }  // namespace talq
 
-#else  // not Windows
+#elif !defined(__linux__)  // Linux: src/platform/linux/AudioDevices.cpp
 
 namespace talq {
 

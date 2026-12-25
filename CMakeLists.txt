@@ -119,6 +119,7 @@ qt_add_executable(talq
     src/core/EntryController.cpp
     src/core/SignalingClient.cpp
     src/core/Version.cpp
+    src/core/MediaElements.cpp
     src/core/MediaRequirements.cpp
     src/core/CtiClient.cpp
     src/core/WebSocketProxy.cpp
@@ -346,6 +347,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 REQUIRED COMPONENTS DBus)
     pkg_check_modules(TALQ_SECRET REQUIRED IMPORTED_TARGET libsecret-1)
     target_sources(talq PRIVATE
+        src/platform/linux/AudioDevices.cpp
         src/platform/linux/Autostart.cpp
         src/platform/linux/CrashHandler.cpp
         src/platform/linux/DesktopNotifier.cpp
@@ -753,6 +755,24 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES resources/linux/${_talq_app_id}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES resources/logo.png RENAME ${_talq_app_id}.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
+endif()
+
+# Tests of the Linux port: a call inside one process, on a private sound system. They take the
+# application's own object files, so nothing is compiled twice.
+option(TALQ_BUILD_TESTS "Build the tests in tests/linux" OFF)
+if(TALQ_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_testing()
+    add_executable(talq-call-loopback tests/linux/call_loopback.cpp
+        $<FILTER:$<TARGET_OBJECTS:talq>,EXCLUDE,src/main[.]cpp>)
+    target_include_directories(talq-call-loopback PRIVATE $<TARGET_PROPERTY:talq,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(talq-call-loopback PRIVATE $<TARGET_PROPERTY:talq,COMPILE_DEFINITIONS>)
+    target_link_libraries(talq-call-loopback PRIVATE $<TARGET_PROPERTY:talq,LINK_LIBRARIES>)
+    target_link_directories(talq-call-loopback PRIVATE ${GST_LIBRARY_DIRS})
+    foreach(_part devices call missing-microphone no-sound-server)
+        add_test(NAME call-${_part}
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/linux/sound-session.sh $<TARGET_FILE:talq-call-loopback> ${_part})
+        set_tests_properties(call-${_part} PROPERTIES TIMEOUT 120)
+    endforeach()
 endif()
 
 # ==== sync-public truncates here (the generic app target is complete above; the private test harnesses below reference tests/ files that are not in the public mirror) ====

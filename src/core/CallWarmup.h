@@ -33,6 +33,7 @@
 #include <QThreadPool>
 #include <gst/gst.h>
 
+#include "MediaElements.h"
 #include "VideoEncoderUtil.h"   // the encoder gates + HwEncoderProbe.h
 
 namespace talq {
@@ -116,17 +117,17 @@ inline void warmCallPluginsNow()
     // In the order a call first needs them: the publisher (webrtcbin, the echo
     // canceller and its loopback reference, the encoder, the camera), then the
     // subscriber that follows it (webrtcsrc, its depay/decoder, the sink).
-    static const char *const publishFactories[] = {
+    const char *const publishFactories[] = {
         "webrtcbin", "nicesrc", "dtlssrtpdec", "srtpenc", "rtpbin", "rtpopuspay",
         "rtph264pay", "h264parse", "rtpgccbwe", "opusenc", "webrtcdsp", "webrtcechoprobe",
-        "wasapi2src", nullptr
+        media::kMicrophoneFactories[0], nullptr
     };
     for (int i = 0; publishFactories[i]; ++i) warm(publishFactories[i]);
     warm(firstViableVideoEncoder());
     warm("mfvideosrc");
 
-    static const char *const subscribeFactories[] = {
-        "webrtcsrc", "decodebin3", "rtph264depay", "opusdec", "wasapi2sink", nullptr
+    const char *const subscribeFactories[] = {
+        "webrtcsrc", "decodebin3", "rtph264depay", "opusdec", media::kSpeakerFactories[0], nullptr
     };
     for (int i = 0; subscribeFactories[i]; ++i) warm(subscribeFactories[i]);
     if (GstElementFactory *dec = topH264Decoder()) {

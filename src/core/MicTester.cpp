@@ -1,4 +1,5 @@
 #include "core/MicTester.h"
+#include "core/MediaElements.h"
 
 #include <QDebug>
 #include <QCoreApplication>
@@ -95,7 +96,7 @@ GstElement *MicTester::buildAndOpen(const QString &deviceId)
     // a moment and must never block the GUI. The built pipeline is reused across
     // Settings opens (see start()), so this only runs once per device.
     auto tryOpen = [](const QString &dev) -> GstElement * {
-        GstElement *src      = gst_element_factory_make("wasapi2src", "src");
+        GstElement *src      = talq::media::makeMicrophone("src", dev.toUtf8(), talq::media::Latency::Default);
         GstElement *conv     = gst_element_factory_make("audioconvert", nullptr);
         GstElement *resample = gst_element_factory_make("audioresample", nullptr);
         GstElement *level    = gst_element_factory_make("level", "lvl");
@@ -109,8 +110,6 @@ GstElement *MicTester::buildAndOpen(const QString &deviceId)
         g_object_set(level, "post-messages", TRUE,
                      "interval", (guint64)50000000, nullptr);
         g_object_set(sink, "sync", FALSE, nullptr);
-        if (!dev.isEmpty())
-            g_object_set(src, "device", dev.toUtf8().constData(), nullptr);
 
         GstElement *pipeline = gst_pipeline_new("mic-test");
         gst_bin_add_many(GST_BIN(pipeline), src, conv, resample, level, sink, nullptr);

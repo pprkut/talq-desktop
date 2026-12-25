@@ -119,6 +119,19 @@ void waitUntilStarted(GstDeviceMonitor *monitor)
 #endif
 }
 
+#ifndef Q_OS_WIN
+// What the PulseAudio or PipeWire server calls the device; empty for a device of another provider.
+QString soundServerName(GstDevice *dev)
+{
+    if (!g_object_class_find_property(G_OBJECT_GET_CLASS(dev), "internal-name")) return {};
+    gchar *name = nullptr;
+    g_object_get(dev, "internal-name", &name, nullptr);
+    const QString out = QString::fromUtf8(name);
+    g_free(name);
+    return out;
+}
+#endif
+
 // Truncated raw caps, logged only when a camera yields zero parseable
 // modes — turns "only Auto" field reports into authoritative evidence
 // without another round trip.
@@ -266,6 +279,13 @@ static void enumerateDevicesImpl(QVector<MediaDevice> &aIn,
 
     waitUntilStarted(monitor);
     GList *devices = gst_device_monitor_get_devices(monitor);
+#ifndef Q_OS_WIN
+    // PipeWire's own provider and ALSA's list the sound server's devices a second time, under names
+    // that pulsesrc and pulsesink (MediaElements) do not take.
+    bool soundServer = false;
+    for (GList *it = devices; it && !soundServer; it = it->next)
+        soundServer = !soundServerName(GST_DEVICE(it->data)).isEmpty();
+#endif
     for (GList *it = devices; it; it = it->next) {
         GstDevice *dev = GST_DEVICE(it->data);
         gchar *name = gst_device_get_display_name(dev);
@@ -292,12 +312,22 @@ static void enumerateDevicesImpl(QVector<MediaDevice> &aIn,
             // loopback capture; those are NOT microphones (loopback=true). Flag
             // them so they stay out of the mic picker.
             gst_structure_get_boolean(props, "wasapi2.device.loopback", &isLoopback);
+#ifndef Q_OS_WIN
+            // The same of a sound server: the monitor of each output.
+            if (!g_strcmp0(gst_structure_get_string(props, "device.class"), "monitor")) isLoopback = TRUE;
+#endif
             gst_structure_free(props);
         } else {
             md.id = md.name;
         }
 
         QString deviceClass = QString::fromUtf8(cls);
+#ifndef Q_OS_WIN
+        if (soundServer && deviceClass.contains("Audio")) {
+            md.id = soundServerName(dev);
+            if (md.id.isEmpty()) deviceClass.clear();   // listed by the sound server itself
+        }
+#endif
         if (deviceClass.contains("Source") && deviceClass.contains("Audio")) {
             if (isLoopback) {
                 // Speaker exposed as a loopback source — skip; it's not a mic.

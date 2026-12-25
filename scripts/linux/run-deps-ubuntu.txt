@@ -1,0 +1,14 @@
+# What TalQ needs when it runs on Ubuntu 26.04 / Debian, besides the libraries it is linked with:
+# sudo apt install $(sed 's/#.*//' scripts/linux/run-deps-ubuntu.txt)
+# The two GStreamer plugins no distribution of these packages comes with are built by
+# scripts/linux/build-webrtc-plugins.sh.
+libqt6sql6-sqlite
+qt6-svg-plugins
+qt6-wayland
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-ugly   # x264enc
+gstreamer1.0-libav          # avdec_h264
+gstreamer1.0-nice
+gstreamer1.0-pulseaudio     # also what reaches PipeWire's sound

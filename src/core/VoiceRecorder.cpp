@@ -1,4 +1,5 @@
 #include "core/VoiceRecorder.h"
+#include "core/MediaElements.h"
 
 #include <QDebug>
 #include <QFile>
@@ -111,15 +112,11 @@ void VoiceRecorder::start(const QString &outPath)
     if (m_recording)
         return;
 
-    // wasapi2src is the same capture element the call path uses. It is NAMED so
-    // the device can be set below: an unnamed, unset wasapi2src opens whatever
-    // WASAPI calls the default endpoint rather than the microphone the user
-    // actually chose in Settings, and on a machine where those differ it
-    // records the wrong input. PublishPipeline, PeerPipeline and MicTester all
-    // set the device; this was the one capture site that did not.
+    // The same capture element the call path uses, on the microphone the user
+    // chose in Settings (empty: chosen nothing, so the system default).
     GError *err = nullptr;
     const QString desc = QStringLiteral(
-        "wasapi2src name=micsrc ! audioconvert ! audioresample "
+        "audioconvert name=head ! audioresample "
         "! audio/x-raw,rate=48000,channels=1 "
         "! level name=lvl post-messages=true interval=100000000 "
         "! lamemp3enc target=bitrate bitrate=%1 cbr=true "
@@ -136,17 +133,14 @@ void VoiceRecorder::start(const QString &outPath)
     }
     if (err) g_error_free(err);
 
-    // Point it at the SELECTED microphone, exactly as PublishPipeline,
-    // PeerPipeline and MicTester all already do. MediaDeviceManager hands out
-    // the {GUID} `device.id` form, because wasapi2src silently fails to open a
-    // friendly NAME -- a lesson already recorded in that file after it made the
-    // mic test stay flat and calls fall back to the default. Empty means the
-    // user has chosen nothing, so the system default is the right answer.
-    if (!m_deviceId.isEmpty()) {
-        if (GstElement *src = gst_bin_get_by_name(GST_BIN(m_pipeline), "micsrc")) {
-            g_object_set(src, "device", m_deviceId.toUtf8().constData(), nullptr);
-            gst_object_unref(src);
-        }
+    GstElement *mic = talq::media::makeMicrophone("micsrc", m_deviceId.toUtf8(), talq::media::Latency::Default);
+    GstElement *head = gst_bin_get_by_name(GST_BIN(m_pipeline), "head");
+    const bool linked = mic && gst_bin_add(GST_BIN(m_pipeline), mic) && gst_element_link(mic, head);
+    gst_object_unref(head);
+    if (!linked) {
+        teardown(/*deleteFile*/ true);
+        emit failed(tr("Could not open the microphone."));
+        return;
     }
 
     m_path = outPath;

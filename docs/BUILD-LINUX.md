@@ -31,6 +31,34 @@ cmake --build build --target talq
 GStreamer and ONNX Runtime are found with pkg-config; `GSTREAMER_ROOT` is for the Windows build only.
 `-DTALQ_BG_ORT=OFF` leaves ONNX Runtime out even when it is installed.
 
+## Run
+
+What TalQ needs besides the libraries it is linked with:
+
+```bash
+sudo apt install $(sed 's/#.*//' scripts/linux/run-deps-ubuntu.txt)
+```
+
+Calls need two more GStreamer plugins, `rswebrtc` and `rsrtp` from gst-plugins-rs. Ubuntu and Debian do
+not package them. This builds them (with `cargo`, in a few minutes) into `build/gst-plugins`, where a
+TalQ started from `build` finds them:
+
+```bash
+scripts/linux/build-webrtc-plugins.sh
+```
+
+An installed TalQ also looks in `lib/talq/gst-plugins` beside its `bin`. Without them, or when another
+part is missing, TalQ still starts for the chat and names what is missing on its Home page.
+
+## Test
+
+`-DTALQ_BUILD_TESTS=ON` builds a test that makes a call inside one process, from TalQ's own sender to its
+own receiver. It brings its own PipeWire, so it does not touch the sound of your desktop:
+
+```bash
+GST_PLUGIN_PATH=$PWD/build/gst-plugins ctest --test-dir build --output-on-failure
+```
+
 ## Install
 
 ```bash
@@ -42,7 +70,7 @@ notifications, through that entry.
 
 ## What works
 
-Chat works. Calls do not yet: the call buttons are off, and TalQ says so when somebody calls you.
+Chat and audio calls work. The camera and screen sharing come next.
 
 Some things depend on the desktop:
 
@@ -53,6 +81,9 @@ Some things depend on the desktop:
   always uses the desktop's notifications there. On X11 you can choose in Settings.
 - **Away after a while**: works on X11 and on GNOME and Cinnamon. Other Wayland desktops do not tell
   applications how long you have been away, so there TalQ goes by the screen lock.
+- **Sound** goes through PipeWire or PulseAudio. Without either, GStreamer picks a device by itself, and
+  choosing one in TalQ and the echo cancelling are not available. When you choose the device that is the
+  system's default at that moment, PipeWire goes on following the default.
 - **Updates** come from wherever you installed TalQ; it does not look for them itself.
 
 The settings are in `~/.config/TalQ`, the message cache and the log in `~/.local/share/TalQ`.

@@ -3,6 +3,7 @@
 
 #include "core/BackgroundEngine.h"
 #include "core/MicInUse.h"
+#include "core/MediaRequirements.h"
 #include "core/LeakStats.h"
 #include "core/FpsMeter.h"       // fpsFromCount(): the camera enc-queue flow (onLoadTick)
 #include "core/VideoEncoderUtil.h"   // talqAvoidNvenc() latch
@@ -1715,9 +1716,12 @@ CallManager::CallManager(ApiClient *api, SignalingClient *signaling, MediaDevice
 void CallManager::checkGStreamerPlugins()
 {
 #ifndef Q_OS_WIN
-    m_callsAvailable = false;
-    m_callsUnavailableReason = QStringLiteral("TalQ for Linux cannot make calls yet.");
-    qInfo().noquote() << "CallManager:" << m_callsUnavailableReason;
+    if (const QStringList missing = talq::missingMediaComponents(); !missing.isEmpty()) {
+        m_callsAvailable = false;
+        m_callsUnavailableReason = tr("Calls need GStreamer components that are not installed: %1")
+                                       .arg(missing.join(QStringLiteral(", ")));
+        qWarning().noquote() << "CallManager:" << m_callsUnavailableReason;
+    }
 #else
     static const char *requiredPlugins[] = {
         "coreelements", "audioconvert", "audioresample", "opus",
@@ -6791,7 +6795,7 @@ void CallManager::probeRingCaptureEndpoint()
                 line = info.found
                     ? QStringLiteral("skipped: could not read the container of the microphone %1."
                                      " Answer opens it.").arg(mic)
-                    : QStringLiteral("skipped: Windows gave no active microphone for %1."
+                    : QStringLiteral("skipped: no active microphone was found for %1."
                                      " Answer opens it.").arg(mic);
                 break;
             }

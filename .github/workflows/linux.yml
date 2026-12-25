@@ -28,5 +28,27 @@ jobs:
 
       - name: Configure + build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target talq
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTALQ_BUILD_TESTS=ON
+          cmake --build build
+
+      - name: WebRTC plugins (cache)
+        id: plugins
+        uses: actions/cache@v4
+        with:
+          path: gst-plugins
+          key: webrtc-plugins-ubuntu26.04-${{ runner.arch }}-${{ hashFiles('scripts/linux/build-webrtc-plugins.sh') }}
+
+      - name: WebRTC plugins (build)
+        if: steps.plugins.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          apt-get install -y --no-install-recommends cargo rustc curl ca-certificates
+          TALQ_PLUGIN_BUILD_DIR=/tmp/plugins scripts/linux/build-webrtc-plugins.sh gst-plugins
+
+      - name: Test calls on a sound system of their own
+        shell: bash
+        run: |
+          apt-get install -y --no-install-recommends $(sed 's/#.*//' scripts/linux/run-deps-ubuntu.txt) \
+            dbus dbus-daemon pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
+          export GST_PLUGIN_PATH=$PWD/gst-plugins
+          ctest --test-dir build --output-on-failure -j3
