@@ -380,9 +380,9 @@ void CallDialog::buildUi()
             if (picker.exec() == QDialog::Accepted) {
                 auto target = picker.selectedTarget();
                 if (target.type == ShareTarget::Window)
-                    m_callManager->startScreenShare(0, target.windowHandle);
+                    m_callManager->startScreenShare(0, target.windowHandle, false, picker.screenCast());
                 else
-                    m_callManager->startScreenShare(target.monitorIndex);
+                    m_callManager->startScreenShare(target.monitorIndex, 0, false, picker.screenCast());
             }
         }
     });

@@ -19,6 +19,7 @@
 #include <dxgi.h>
 #else
 #include "platform/linux/GpuInfo.h"
+#include "platform/linux/ScreenCast.h"
 #endif
 
 namespace {
@@ -157,9 +158,13 @@ QString collectSystemDiagnostics()
     s << "[Screen capture]\n";
 #ifdef Q_OS_WIN
     s << "  Single-window (WGC): " << wgcAvailability() << "\n";
-#endif
     s << "  Monitor capture element (DXGI): ";
     gstElement(s, "d3d11screencapturesrc");
+#else
+    s << "  " << talq::ScreenCast::description() << "\n";
+    gstElement(s, "pipewiresrc");
+    gstElement(s, "ximagesrc");
+#endif
     s << "\n";
 
     s << "[GStreamer]\n";

@@ -8,6 +8,9 @@
 #include <QTabWidget>
 #include <QCheckBox>
 #include <QTimer>
+#include <memory>
+
+namespace talq { class ScreenCast; }
 
 struct ShareTarget {
     enum Type { Monitor, Window };
@@ -26,6 +29,9 @@ public:
 
     ShareTarget selectedTarget() const { return m_selected; }
 
+    // Linux: what the desktop lets us share, when its own chooser was used in place of the lists here.
+    std::shared_ptr<talq::ScreenCast> screenCast() const { return m_cast; }
+
     // Ticked = this share may use the full quality level shown in the picker at
     // 30 fps. Unticked (default) = clamped to 1080p at 15 fps. Per-share only:
     // it never rewrites Video/screenShareQuality.
@@ -36,6 +42,10 @@ private:
     void populateWindows();
     void refreshThumbnails();   // live preview, ~1.5s while the picker is open
 
+    void askDesktop();   // Linux
+
+    std::shared_ptr<talq::ScreenCast> m_cast;
+    QLabel *m_note = nullptr;   // what happens next, in place of the lists
     QTabWidget *m_tabs = nullptr;
     QCheckBox *m_presentation = nullptr;
     QListWidget *m_monitorList = nullptr;

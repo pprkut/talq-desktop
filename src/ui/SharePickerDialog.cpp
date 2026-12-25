@@ -12,6 +12,10 @@
 #include <QTextOption>
 #include <QStyle>
 
+#ifdef Q_OS_LINUX
+#include "platform/linux/ScreenCast.h"
+#endif
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dwmapi.h>
@@ -197,7 +201,21 @@ SharePickerDialog::SharePickerDialog(QWidget *parent)
 
     m_windowList = new QListWidget(this);
     styleList(m_windowList);
+#ifdef Q_OS_LINUX
+    m_windowList->hide();   // only the desktop's chooser has windows
+    const bool desktopChooses = talq::ScreenCast::usesPortal();
+    if (desktopChooses) {
+        m_tabs->hide();
+        m_note = new QLabel(tr("Your desktop asks you next which screen or window to share."), this);
+        m_note->setWordWrap(true);
+        layout->addWidget(m_note, 1, Qt::AlignTop);
+        setMinimumSize(460, 180);
+        resize(520, 200);
+    }
+#else
+    constexpr bool desktopChooses = false;
     m_tabs->addTab(m_windowList, tr("Windows"));
+#endif
 
     // Quality (pre-share). Persisted to Video/screenShareQuality, which
     // CallManager::startScreenShare reads; it can also be changed live
@@ -261,7 +279,12 @@ SharePickerDialog::SharePickerDialog(QWidget *parent)
     });
     connect(m_monitorList, &QListWidget::itemDoubleClicked, this, &QDialog::accept);
     connect(m_windowList, &QListWidget::itemDoubleClicked, this, &QDialog::accept);
-    connect(m_shareBtn, &QPushButton::clicked, this, &QDialog::accept);
+    connect(m_shareBtn, &QPushButton::clicked, this, &SharePickerDialog::askDesktop);
+    if (desktopChooses) {
+        m_shareBtn->setEnabled(true);
+        m_shareBtn->setDefault(true);
+        return;
+    }
 
     populateMonitors();
     populateWindows();
@@ -275,6 +298,30 @@ SharePickerDialog::SharePickerDialog(QWidget *parent)
     m_thumbTimer->setInterval(1500);
     connect(m_thumbTimer, &QTimer::timeout, this, &SharePickerDialog::refreshThumbnails);
     m_thumbTimer->start();
+}
+
+// The user is done here: with the lists that is all, otherwise the desktop's chooser opens now.
+void SharePickerDialog::askDesktop()
+{
+#ifdef Q_OS_LINUX
+    if (m_note) {
+        m_shareBtn->setEnabled(false);
+        m_cast = std::make_shared<talq::ScreenCast>();
+        connect(m_cast.get(), &talq::ScreenCast::ready, this, [this] {
+            m_selected.type = m_cast->isWindow() ? ShareTarget::Window : ShareTarget::Monitor;
+            m_selected.monitorIndex = m_cast->screenIndex();
+            accept();
+        });
+        connect(m_cast.get(), &talq::ScreenCast::cancelled, this, &QDialog::reject);
+        connect(m_cast.get(), &talq::ScreenCast::failed, this, [this](const QString &why) {
+            m_note->setText(tr("Your desktop does not let TalQ share the screen.") + QStringLiteral("\n\n") + why);
+            m_shareBtn->setEnabled(true);
+        });
+        m_cast->ask(winId());
+        return;
+    }
+#endif
+    accept();
 }
 
 void SharePickerDialog::populateMonitors()

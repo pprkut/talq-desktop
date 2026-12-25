@@ -13,10 +13,11 @@
 #include "VideoFrameProvider.h"
 #include "FrameHandoff.h"
 typedef struct _GstAppSink GstAppSink;
+namespace talq { class ScreenCast; }
 
 /**
  * Send-only screen capture pipeline for MCU screen sharing.
- * Captures the screen via d3d11screencapturesrc at full native resolution
+ * Captures the screen (Windows: WGC or d3d11screencapturesrc; Linux: ScreenCast) at full native resolution
  * and encodes with hardware H264 (preferred) so a shared screen stays
  * sharp at the high screen bitrate the HPB allows. Sends via RTP to the
  * MCU on a separate webrtcbin (roomType "screen"). No audio. No data
@@ -31,7 +32,8 @@ public:
     ~ScreenSharePipeline() override;
 
     bool start(const QString &stunServer, const QList<TurnServer> &turnServers = {},
-                int monitorIndex = 0, quintptr windowHandle = 0);
+                int monitorIndex = 0, quintptr windowHandle = 0,
+                const std::shared_ptr<talq::ScreenCast> &cast = {});   // Linux: what the desktop lets us share
     void stop();
     void setRemoteAnswer(const QString &sdp);
     void addIceCandidate(const QString &candidate, int sdpMLineIndex, const QString &sdpMid);
@@ -118,6 +120,7 @@ private:
     // the request pad, to halt buffer production so no in-flight frame races the
     // pad release (the DXGI fallback's streaming thread is otherwise still live).
     GstElement *m_screenSrc = nullptr;
+    bool m_fromDesktop = false;            // Linux: the pictures come from ScreenCast
     GstElement *m_videoEncoder = nullptr;  // kept for proper adaptive (todo)
     GstElement *m_scaleCaps = nullptr;     // downscale capsfilter; re-set LIVE by setQualityCap() for mid-share quality changes
     GstElement *m_videoParser = nullptr;   // h264parse, present iff H264
