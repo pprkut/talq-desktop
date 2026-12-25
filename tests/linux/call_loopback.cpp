@@ -445,6 +445,14 @@ void share()
         const bool follows = waitFor([&] { return colour().blue() > 130 && colour().red() < 90; }, 2000);
         check(follows, "a change is there at once (" + colour().name() + ')');
         check(errors.isEmpty(), "no error: " + errors.join("; "));
+        if (wayland && time[0] == 's') {
+            bool ended = false;
+            QObject::connect(cast.get(), &talq::ScreenCast::ended, &pub, [&] { ended = true; });
+            QProcess::execute("swaymsg", {"output", "*", "disable"});
+            const bool noticed = waitFor([&] { return ended || !errors.isEmpty(); }, 5000);
+            check(noticed, QStringLiteral("the screen is gone, and TalQ knows (%1)")
+                  .arg(ended ? QStringLiteral("by the portal") : errors.join("; ")));
+        }
         poll.stop();
         pub.stop();
         sub.stop();

@@ -199,22 +199,32 @@ GstElement *ScreenCast::makeSource(int fps)
         return nullptr;
     }
 
+    GstElement *source = media::makePipeWireSource("cast");
+    if (!source) return nullptr;
     // The stream has no fixed rate ("0/1"), and an encoder takes that for 30: name the one we hold it to.
-    GstElement *bin = fromDescription(
-        "pipewiresrc name=cast client-name=TalQ keepalive-time=" + QByteArray::number(kStillFrameMs)
-        + " ! video/x-raw ! videorate max-rate=" + QByteArray::number(fps)
-        + " drop-only=true ! capssetter caps=video/x-raw,framerate="
-        + QByteArray::number(fps) + "/1");
-    if (!bin) return nullptr;
-    GstElement *source = gst_bin_get_by_name(GST_BIN(bin), "cast");
+    GstElement *bin = fromDescription("capsfilter name=in caps=video/x-raw ! videorate max-rate=" + QByteArray::number(fps)
+                                      + " drop-only=true ! capssetter caps=video/x-raw,framerate="
+                                      + QByteArray::number(fps) + "/1");
+    if (!bin) {
+        gst_object_unref(source);
+        return nullptr;
+    }
     // The element finds its connection by the number of the descriptor, so that must stay taken for as
     // long as the element lives.
     auto *fd = new QDBusUnixFileDescriptor(remote.value());
     g_object_set_data_full(G_OBJECT(source), "talq-remote", fd,
                            [](gpointer p) { delete static_cast<QDBusUnixFileDescriptor *>(p); });
-    g_object_set(source, "fd", fd->fileDescriptor(), "path", QByteArray::number(m_node).constData(), nullptr);
-    media::stampOnArrival(source);
-    gst_object_unref(source);
+    g_object_set(source, "fd", fd->fileDescriptor(), "path", QByteArray::number(m_node).constData(),
+                 "keepalive-time", kStillFrameMs, nullptr);
+
+    // In front of the rest, in place of the open end the description left.
+    GstPad *open = gst_element_get_static_pad(bin, "sink");
+    gst_element_remove_pad(bin, open);
+    gst_object_unref(open);
+    GstElement *in = gst_bin_get_by_name(GST_BIN(bin), "in");
+    gst_bin_add(GST_BIN(bin), source);
+    gst_element_link(source, in);
+    gst_object_unref(in);
 
     // Elements ask for another round of negotiation whenever they are connected, and the source answers
     // by stopping the desktop's stream and starting it anew. The pictures are scaled and converted behind

@@ -4770,7 +4770,12 @@ void CallManager::startScreenShare(int monitorIndex, quintptr windowHandle, bool
     if (m_state != Active && m_state != Connecting) return;
 #ifdef Q_OS_LINUX
     // The desktop has a "stop sharing" of its own.
-    if (cast) connect(cast.get(), &talq::ScreenCast::ended, this, &CallManager::stopScreenShare);
+    if (cast) {
+        // Queued: stopping deletes the object that says so.
+        connect(cast.get(), &talq::ScreenCast::ended, this, [this, ended = cast.get()] {
+            if (m_ssCast.get() == ended) stopScreenShare();
+        }, Qt::QueuedConnection);
+    }
 #endif
 
     // Remember the target so a confirm-timeout retry / queued back-to-back
